@@ -1,252 +1,145 @@
-"""Water-balance, input, and warm-up checks for the exploratory snow stores."""
-
 import numpy as np
 import pandas as pd
 import pytest
-from pandas.testing import assert_frame_equal
 
-from kalix.data import load_daily_data
-from kalix.snow import SnowParameters, simulate_snow
-
-ZONES = ("nikkaluokta", "tarfala", "combined")
-FLUXES = ("snowfall", "rain", "melt", "swe")
+from kalix.analysis.snow import SnowParameters, SnowZone, simulate_snow
+from kalix.analysis.snow_scenarios import ScenarioConfig, run_scenarios, scenario_column
 
 
-def weather(low, precipitation, high=None, start="2024-01-01"):
-    """Build a complete daily forcing window without quality metadata."""
+def forcing(temps_a, temps_b=None, precip=None, start="2024-01-01"):
+    n = len(temps_a)
+    index = pd.date_range(start, periods=n, freq="D")
     return pd.DataFrame(
         {
-            "nikkaluokta_temperature_c": low,
-            "tarfala_temperature_c": low if high is None else high,
-            "precipitation_mm": precipitation,
+            "precipitation_mm": precip if precip is not None else [10.0] * n,
+            "t_a": temps_a,
+            "t_b": temps_b if temps_b is not None else temps_a,
         },
-        index=pd.date_range(start, periods=len(low), freq="D", name="date"),
+        index=index,
     )
 
 
-def test_cold_days_accumulate_precipitation_and_keep_starting_storage():
+ZONES = [SnowZone("a", "t_a", 0.5), SnowZone("b", "t_b", 0.5)]
+
+
+def test_phase_partition_between_thresholds():
+    result = simulate_snow(forcing([-1.0, 0.0, 1.0, -5.0]), [SnowZone("a", "t_a", 1.0)])
+    assert result["a_snowfall_mm"].tolist() == [10.0, 5.0, 0.0, 10.0]
+    assert result["a_rain_mm"].tolist() == [0.0, 5.0, 10.0, 0.0]
+
+
+def test_mass_balance_and_melt_limited_by_available_snow():
+    rng = np.random.default_rng(1)
+    temps = rng.uniform(-10, 10, 400)
+    precip = rng.uniform(0, 15, 400)
     result = simulate_snow(
-        weather([-5, -3, -8], [10, 0, 5]), initial_swe_mm=(2, 4), high_weight=0.25
+        forcing(temps, precip=precip),
+        [SnowZone("a", "t_a", 1.0, initial_swe_mm=50)],
+        parameters=SnowParameters(degree_day_factor=4),
     )
-    np.testing.assert_allclose(result.nikkaluokta_swe_mm, [12, 12, 17])
-    np.testing.assert_allclose(result.tarfala_swe_mm, [14, 14, 19])
-    np.testing.assert_allclose(result.combined_swe_mm, [12.5, 12.5, 17.5])
-    assert (result.filter(regex="_(rain|melt)_mm$") == 0).all().all()
+    swe = result["a_swe_mm"].to_numpy()
+    previous = np.concatenate([[50.0], swe[:-1]])
+    np.testing.assert_allclose(previous + result["a_snowfall_mm"] - result["a_melt_mm"], swe)
+    assert (result["a_melt_mm"] <= previous + result["a_snowfall_mm"] + 1e-12).all()
+    assert (swe >= 0).all()
+    np.testing.assert_allclose(result["a_snowfall_mm"] + result["a_rain_mm"], precip)
 
 
-def test_precipitation_phase_includes_transition_endpoints_and_mixed_snow():
+def test_melt_uses_degree_day_factor_above_threshold():
     result = simulate_snow(
-        weather([-2, -1, 0, 1, 2], [10] * 5),
-        parameters=SnowParameters(degree_day_factor=0),
+        forcing([-5.0, 2.0, 2.0], precip=[100.0, 0.0, 0.0]),
+        [SnowZone("a", "t_a", 1.0)],
+        parameters=SnowParameters(degree_day_factor=3),
     )
-    for zone in ZONES:
-        np.testing.assert_allclose(result[f"{zone}_snowfall_mm"], [10, 10, 5, 0, 0])
-        np.testing.assert_allclose(result[f"{zone}_rain_mm"], [0, 0, 5, 10, 10])
-        np.testing.assert_allclose(result[f"{zone}_swe_mm"], [10, 20, 25, 25, 25])
+    assert result["a_melt_mm"].tolist() == [0.0, 6.0, 6.0]
+    assert result["a_swe_mm"].tolist() == [100.0, 94.0, 88.0]
 
 
-def test_warm_days_deplete_snow_without_melting_more_than_available():
-    result = simulate_snow(weather([-5, 2, 4], [10, 4, 0]))
-    np.testing.assert_allclose(result.combined_snowfall_mm, [10, 0, 0])
-    np.testing.assert_allclose(result.combined_rain_mm, [0, 4, 0])
-    np.testing.assert_allclose(result.combined_melt_mm, [0, 6, 4])
-    np.testing.assert_allclose(result.combined_swe_mm, [10, 4, 0])
+def test_combined_is_weighted_sum_of_zones():
+    zones = [SnowZone("a", "t_a", 0.25), SnowZone("b", "t_b", 0.75)]
+    result = simulate_snow(forcing([-5.0] * 3, [5.0] * 3), zones)
+    expected = 0.25 * result["a_swe_mm"] + 0.75 * result["b_swe_mm"]
+    np.testing.assert_allclose(result["combined_swe_mm"], expected)
 
 
-def test_same_day_snowfall_can_melt_but_total_melt_is_capped():
-    result = simulate_snow(weather([0.5], [1]))
-    assert result.combined_snowfall_mm.iloc[0] == pytest.approx(0.25)
-    assert result.combined_rain_mm.iloc[0] == pytest.approx(0.75)
-    assert result.combined_melt_mm.iloc[0] == pytest.approx(0.25)
-    assert result.combined_swe_mm.iloc[0] == 0
-
-
-def test_water_is_conserved_in_each_zone_and_weighted_store():
-    generator = np.random.default_rng(42)
-    daily = weather(
-        generator.uniform(-8, 8, 100),
-        generator.uniform(0, 20, 100),
-        high=generator.uniform(-8, 8, 100),
-    )
-    weight = 0.3
-    initial = (12, 34)
-    result = simulate_snow(daily, initial_swe_mm=initial, high_weight=weight)
-    initial_by_zone = dict(zip(ZONES, (*initial, (1 - weight) * 12 + weight * 34)))
-    for zone in ZONES:
-        snowfall = result[f"{zone}_snowfall_mm"]
-        rain = result[f"{zone}_rain_mm"]
-        melt = result[f"{zone}_melt_mm"]
-        storage = result[f"{zone}_swe_mm"]
-        previous = storage.shift(1, fill_value=initial_by_zone[zone])
-        np.testing.assert_allclose(snowfall + rain, daily.precipitation_mm)
-        np.testing.assert_allclose(storage, previous + snowfall - melt, atol=1e-12)
-        assert (storage >= 0).all()
-        assert (melt >= 0).all()
-        assert (melt <= previous + snowfall).all()
-
-
-def test_temperature_inversion_does_not_force_the_high_station_to_be_colder():
-    result = simulate_snow(weather([-8], [10], high=[2]), initial_swe_mm=(5, 5))
-    assert result.nikkaluokta_swe_mm.iloc[0] == 15
-    assert result.tarfala_snowfall_mm.iloc[0] == 0
-    assert result.tarfala_rain_mm.iloc[0] == 10
-    assert result.tarfala_melt_mm.iloc[0] == 5
-    assert result.tarfala_swe_mm.iloc[0] == 0
-
-
-@pytest.mark.parametrize("weight", [0, 0.25, 0.5, 0.75, 1])
-def test_every_combined_flux_uses_the_selected_station_weight(weight):
-    result = simulate_snow(
-        weather([-5, 0, 4], [10, 6, 2], high=[-8, -3, 2]),
-        initial_swe_mm=(3, 7),
-        high_weight=weight,
-    )
-    for flux in FLUXES:
-        expected = (1 - weight) * result[f"nikkaluokta_{flux}_mm"] + weight * result[
-            f"tarfala_{flux}_mm"
-        ]
-        np.testing.assert_allclose(result[f"combined_{flux}_mm"], expected)
-
-
-def test_separate_stores_are_calculated_before_combining_temperatures():
-    separate = simulate_snow(weather([-4], [10], high=[2]))
-    averaged = simulate_snow(weather([-1], [10]))
-    assert separate.combined_swe_mm.iloc[0] == 5
-    assert averaged.combined_swe_mm.iloc[0] == 10
-
-
-@pytest.mark.parametrize("start", ["2024-08-30", "2024-12-30"])
-def test_storage_carries_through_season_and_calendar_year_boundaries(start):
-    result = simulate_snow(weather([-5] * 4, [10, 0, 0, 0], start=start))
-    np.testing.assert_allclose(result.combined_swe_mm, [10] * 4)
-
-
-def test_custom_thresholds_and_melt_factor_are_used():
-    parameters = SnowParameters(
-        degree_day_factor=4,
-        snow_temperature_c=-2,
-        rain_temperature_c=2,
-        melt_temperature_c=1,
-    )
-    result = simulate_snow(weather([0, 1, 2], [8, 4, 0]), parameters=parameters)
-    np.testing.assert_allclose(result.combined_snowfall_mm, [4, 1, 0])
-    np.testing.assert_allclose(result.combined_melt_mm, [0, 0, 4])
-    np.testing.assert_allclose(result.combined_swe_mm, [4, 5, 1])
-
-
-def test_simulation_can_resume_from_the_previous_windows_final_station_states():
-    daily = weather([-5, -2, 2, 4, -3, 1], [10, 4, 0, 2, 8, 0], high=[-8, -4, 0, 2, -5, -1])
-    whole = simulate_snow(daily, initial_swe_mm=(3, 7), high_weight=0.25)
-    first = simulate_snow(daily.iloc[:3], initial_swe_mm=(3, 7), high_weight=0.25)
-    second = simulate_snow(
-        daily.iloc[3:],
-        initial_swe_mm=(first.nikkaluokta_swe_mm.iloc[-1], first.tarfala_swe_mm.iloc[-1]),
-        high_weight=0.25,
-    )
-    np.testing.assert_allclose(pd.concat([first, second]), whole)
-
-
-def test_input_values_index_and_metadata_are_not_modified():
-    daily = weather([-3, 2], [10, 0], high=[-5, 0])
-    daily.attrs = {"source": {"station": "test"}}
-    original = daily.copy(deep=True)
-    result = simulate_snow(daily)
-    assert_frame_equal(daily, original)
-    assert daily.attrs == original.attrs
-    assert result.index.equals(daily.index)
-    assert set(result.columns) == {f"{zone}_{flux}_mm" for zone in ZONES for flux in FLUXES}
-    assert result.attrs
+def test_any_number_of_zones():
+    frame = forcing([-5.0] * 3)
+    frame["t_c"] = [5.0] * 3
+    zones = [SnowZone("a", "t_a", 0.2), SnowZone("b", "t_b", 0.3), SnowZone("c", "t_c", 0.5)]
+    result = simulate_snow(frame, zones)
+    assert {"c_swe_mm", "combined_melt_mm"} <= set(result.columns)
 
 
 @pytest.mark.parametrize(
-    "column", ["nikkaluokta_temperature_c", "tarfala_temperature_c", "precipitation_mm"]
-)
-@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
-def test_missing_or_nonfinite_weather_is_rejected(column, invalid):
-    daily = weather([-3.0, 2.0], [10.0, 0.0])
-    daily.loc[daily.index[0], column] = invalid
-    with pytest.raises(ValueError):
-        simulate_snow(daily)
-
-
-def test_negative_precipitation_is_rejected():
-    with pytest.raises(ValueError):
-        simulate_snow(weather([-3], [-0.1]))
-
-
-def test_missing_weather_column_is_rejected():
-    daily = weather([-3], [10]).drop(columns="tarfala_temperature_c")
-    with pytest.raises(ValueError):
-        simulate_snow(daily)
-
-
-@pytest.mark.parametrize("kind", ["empty", "not_dates", "duplicate", "gap", "unsorted", "time"])
-def test_invalid_daily_calendar_is_rejected(kind):
-    daily = weather([-3, -2, -1], [10, 5, 0])
-    if kind == "empty":
-        daily = daily.iloc[:0]
-    elif kind == "not_dates":
-        daily = daily.reset_index(drop=True)
-    elif kind == "duplicate":
-        daily.index = pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-02"])
-    elif kind == "gap":
-        daily = daily.drop(daily.index[1])
-    elif kind == "unsorted":
-        daily = daily.iloc[::-1]
-    else:
-        daily.index = daily.index + pd.Timedelta(hours=6)
-    with pytest.raises(ValueError):
-        simulate_snow(daily)
-
-
-@pytest.mark.parametrize(
-    "parameters",
+    ("mutate", "message"),
     [
-        {"degree_day_factor": -1},
-        {"degree_day_factor": np.inf},
-        {"snow_temperature_c": np.nan},
-        {"rain_temperature_c": np.inf},
-        {"melt_temperature_c": np.nan},
-        {"snow_temperature_c": 1, "rain_temperature_c": 1},
-        {"snow_temperature_c": 2, "rain_temperature_c": -1},
+        (lambda f: f.assign(t_a=[np.nan, 0, 0]), "missing or non-finite"),
+        (lambda f: f.assign(precipitation_mm=[-1.0, 0, 0]), "nonnegative"),
+        (lambda f: f.drop(f.index[1]), "complete daily"),
+        (lambda f: f.drop(columns="t_b"), "Missing forcing columns"),
     ],
 )
-def test_invalid_model_parameters_are_rejected(parameters):
-    with pytest.raises(ValueError):
-        simulate_snow(weather([-3], [10]), parameters=SnowParameters(**parameters))
+def test_invalid_forcing_is_rejected(mutate, message):
+    with pytest.raises(ValueError, match=message):
+        simulate_snow(mutate(forcing([0.0, 0.0, 0.0])), ZONES)
 
 
-@pytest.mark.parametrize("weight", [-0.1, 1.1, np.nan, np.inf])
-def test_invalid_weight_is_rejected(weight):
-    with pytest.raises(ValueError):
-        simulate_snow(weather([-3], [10]), high_weight=weight)
+def test_invalid_configuration_is_rejected():
+    with pytest.raises(ValueError, match="sum to 1"):
+        simulate_snow(forcing([0.0]), [SnowZone("a", "t_a", 0.5)])
+    with pytest.raises(ValueError, match="below"):
+        SnowParameters(snow_temperature_c=2, rain_temperature_c=1)
+    with pytest.raises(ValueError, match="nonnegative"):
+        SnowParameters(degree_day_factor=-1)
+    with pytest.raises(ValueError, match="weight"):
+        SnowZone("a", "t_a", 1.5)
 
 
-@pytest.mark.parametrize("initial", [(-1, 0), (0, -1), (np.nan, 0), (0, np.inf), (1,), (1, 2, 3)])
-def test_invalid_starting_storage_is_rejected(initial):
-    with pytest.raises(ValueError):
-        simulate_snow(weather([-3], [10]), initial_swe_mm=initial)
+def season_forcing():
+    """Snow-free summer, cold winter with snow, warm spring: storage returns to zero."""
+    index = pd.date_range("2023-06-01", "2024-08-31", freq="D")
+    doy = index.day_of_year.to_numpy()
+    temps = 5 - 15 * np.cos(2 * np.pi * (doy - 15) / 365)  # warm ~July, cold ~January
+    return pd.DataFrame({"precipitation_mm": 2.0, "t_a": temps, "t_b": temps - 6}, index=index)
 
 
-@pytest.fixture(scope="module")
-def chart_forcing():
-    daily = load_daily_data()
-    forcing = daily.loc["2024-05-08":"2025-08-31"]
-    assert forcing.index.equals(pd.date_range("2024-05-08", "2025-08-31", name="date"))
-    return forcing
+def test_scenarios_grid_band_and_convergence():
+    config = ScenarioConfig("2023-06-01", "2023-09-01", "2024-08-31")
+    result = run_scenarios(season_forcing(), ZONES, config)
+    assert len(result.scenario_columns) == 9
+    assert scenario_column(3, (0.5, 0.5)) in result.frame
+    frame = result.frame
+    assert (frame["scenario_swe_min_mm"] <= frame["combined_swe_mm"] + 1e-9).all()
+    assert (frame["combined_swe_mm"] <= frame["scenario_swe_max_mm"] + 1e-9).all()
+    np.testing.assert_allclose(frame["combined_swe_mm"], frame[scenario_column(3, (0.5, 0.5))])
+    assert frame.index[0] == pd.Timestamp("2023-09-01")
+    assert all(info["converged_before_display"] for info in result.convergence.values())
+    assert result.warnings == []
+    assert result.metadata["config"]["degree_day_factors"] == (2.0, 3.0, 5.0)
 
 
-@pytest.mark.parametrize("factor", [2, 3, 5])
-def test_real_data_initialization_scenarios_converge_before_chart(chart_forcing, factor):
-    parameters = SnowParameters(degree_day_factor=factor)
-    low_initial = simulate_snow(chart_forcing, parameters=parameters)
-    high_initial = simulate_snow(chart_forcing, parameters=parameters, initial_swe_mm=(1000, 1000))
-    for zone in ("nikkaluokta", "tarfala"):
-        column = f"{zone}_swe_mm"
-        np.testing.assert_allclose(
-            low_initial.loc["2024-09-01":, column],
-            high_initial.loc["2024-09-01":, column],
-            rtol=0,
-            atol=1e-8,
+def test_warmup_starting_in_winter_reports_non_convergence():
+    config = ScenarioConfig("2024-01-01", "2024-01-15", "2024-03-01", degree_day_factors=(3.0,))
+    result = run_scenarios(season_forcing(), ZONES, config)
+    assert result.convergence["3"]["converged_before_display"] is False
+    assert "not converged" in result.warnings[0]
+
+
+def test_scenarios_require_full_coverage_and_matching_weights():
+    frame = season_forcing().drop(pd.Timestamp("2023-12-24"))
+    with pytest.raises(ValueError, match="every day"):
+        run_scenarios(frame, ZONES, ScenarioConfig("2023-06-01", "2023-09-01", "2024-08-31"))
+    with pytest.raises(ValueError, match="weights"):
+        run_scenarios(
+            season_forcing(),
+            ZONES,
+            ScenarioConfig(
+                "2023-06-01",
+                "2023-09-01",
+                "2024-08-31",
+                weight_sets=((1.0,),),
+                central_weights=(1.0,),
+            ),
         )
-        assert (high_initial.loc[:"2024-08-31", column] == 0).any()
+    with pytest.raises(ValueError, match="warmup_start"):
+        ScenarioConfig("2024-01-01", "2023-09-01", "2024-08-31")

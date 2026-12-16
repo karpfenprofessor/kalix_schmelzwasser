@@ -4,25 +4,25 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kalix-schmelzwasser"
-version = "0.1.0"
-description = "Daily weather and river-flow analysis for spring snowmelt forecasting."
+version = "0.2.0"
+description = "Local weather and hydrology time-series app: API sync, DuckDB storage, Dash viewer, snow model."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "matplotlib>=3.9,<4",
+    "dash>=2.18,<4",
+    "duckdb>=1.1,<2",
+    "httpx>=0.27,<1",
     "numpy>=1.26,<3",
     "pandas>=2.2,<4",
+    "plotly>=5.24,<7",
     "pyarrow>=19",
-    "scikit-learn>=1.5,<2",
-    "scipy>=1.14,<2",
-    "seaborn>=0.13,<1",
-    "statsmodels>=0.14,<1",
 ]
+
+[project.scripts]
+kalix = "kalix.cli:main"
 
 [dependency-groups]
 dev = [
-    "ipykernel>=6.29,<8",
-    "jupyterlab>=4.2,<5",
     "pytest>=8,<10",
     "ruff>=0.9,<1",
 ]
@@ -30,13 +30,17 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+kalix = ["storage/*.sql"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not network' -p no:dash"
+markers = ["network: requires live access to SMHI Open Data"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+select = ["E", "F", "I", "B", "UP"]

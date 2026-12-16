@@ -1,0 +1,194 @@
+"""Incremental, idempotent synchronization of configured series into the store."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+import pandas as pd
+
+from kalix.core.models import SeriesSpec
+from kalix.providers.base import DataProvider, FetchMode, ProviderError, RawPayload
+from kalix.storage import IngestInfo, RawArchive, TimeSeriesStore, sha256_bytes
+
+
+@dataclass
+class PayloadReport:
+    url: str
+    period: str
+    status: str  # "ingested" | "unchanged" | "failed"
+    inserted: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    error: str | None = None
+
+
+@dataclass
+class SeriesReport:
+    series_id: str
+    mode: FetchMode
+    payloads: list[PayloadReport] = field(default_factory=list)
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and all(p.status != "failed" for p in self.payloads)
+
+    @property
+    def inserted(self) -> int:
+        return sum(p.inserted for p in self.payloads)
+
+    @property
+    def updated(self) -> int:
+        return sum(p.updated for p in self.payloads)
+
+    def summary(self) -> str:
+        if self.error:
+            return f"{self.series_id}: FAILED – {self.error}"
+        parts = [
+            f"{p.period}: {p.status}"
+            + (f" ({p.inserted} inserted, {p.updated} updated)" if p.status == "ingested" else "")
+            + (f" – {p.error}" if p.error else "")
+            for p in self.payloads
+        ]
+        return (
+            f"{self.series_id} [{self.mode.value}]: {self.inserted} inserted, "
+            f"{self.updated} updated; " + "; ".join(parts)
+        )
+
+
+class SyncService:
+    def __init__(
+        self,
+        store: TimeSeriesStore,
+        providers: Mapping[str, DataProvider],
+        archive: RawArchive,
+        *,
+        archive_refresh_days: int = 30,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self.store = store
+        self.providers = providers
+        self.archive = archive
+        self.archive_refresh = timedelta(days=archive_refresh_days)
+        self.clock = clock
+
+    def provider_for(self, spec: SeriesSpec) -> DataProvider:
+        try:
+            return self.providers[spec.provider]
+        except KeyError:
+            raise ProviderError(f"No provider configured for {spec.provider!r}.") from None
+
+    def register(self, specs: Iterable[SeriesSpec]) -> None:
+        for spec in specs:
+            self.store.register_series(spec, self.provider_for(spec).describe_series(spec))
+
+    def choose_mode(self, spec: SeriesSpec, force_full: bool = False) -> FetchMode:
+        if force_full:
+            return FetchMode.FULL
+        last_full = self.store.sync_state(spec.series_id).get("last_full_sync")
+        if last_full is None:
+            return FetchMode.FULL
+        now = self.clock().astimezone(UTC).replace(tzinfo=None)
+        if now - pd.Timestamp(last_full).to_pydatetime() >= self.archive_refresh:
+            return FetchMode.FULL
+        return FetchMode.INCREMENTAL
+
+    def sync(self, specs: Iterable[SeriesSpec], *, force_full: bool = False) -> list[SeriesReport]:
+        specs = list(specs)
+        self.register(specs)
+        return [self.sync_series(spec, force_full=force_full) for spec in specs]
+
+    def sync_series(self, spec: SeriesSpec, *, force_full: bool = False) -> SeriesReport:
+        mode = self.choose_mode(spec, force_full)
+        report = SeriesReport(spec.series_id, mode)
+        provider = self.provider_for(spec)
+        try:
+            payloads = provider.fetch(spec, mode)
+        except ProviderError as error:
+            report.error = str(error)
+            self.store.record_failure(spec.series_id, None, str(error))
+            return report
+        for payload in payloads:
+            report.payloads.append(self._ingest(spec, provider, payload))
+        if mode is FetchMode.FULL and report.ok:
+            self.store.mark_full_sync(spec.series_id, self.clock())
+        return report
+
+    def _ingest(
+        self, spec: SeriesSpec, provider: DataProvider, payload: RawPayload
+    ) -> PayloadReport:
+        digest = sha256_bytes(payload.content)
+        if self.store.last_ok_sha(spec.series_id, payload.url) == digest:
+            self.store.mark_checked(spec.series_id)
+            return PayloadReport(payload.url, payload.period, "unchanged")
+        digest, raw_path = self.archive.save(provider.name, payload.content, payload.suffix)
+        info = IngestInfo(
+            provider=provider.name,
+            url=payload.url,
+            period=payload.period,
+            priority=payload.priority,
+            fetched_at=payload.fetched_at,
+            sha256=digest,
+            raw_path=raw_path,
+        )
+        try:
+            batch = provider.parse(payload, spec)
+            result = self.store.apply_batch(spec.series_id, info, batch.observations, batch.station)
+        except (ProviderError, ValueError) as error:
+            self.store.record_failure(spec.series_id, info, str(error))
+            return PayloadReport(payload.url, payload.period, "failed", error=str(error))
+        return PayloadReport(
+            payload.url,
+            payload.period,
+            "ingested",
+            inserted=result.inserted,
+            updated=result.updated,
+            unchanged=result.unchanged,
+        )
+
+    def reparse(self, specs: Iterable[SeriesSpec]) -> list[PayloadReport]:
+        """Re-apply archived payloads (e.g. after a parser fix) in their original order."""
+        by_id = {spec.series_id: spec for spec in specs}
+        reports = []
+        for row in self.store.ok_ingests(by_id).itertuples(index=False):
+            spec = by_id[row.series_id]
+            provider = self.provider_for(spec)
+            content = self.archive.load(row.raw_path)
+            payload = RawPayload(
+                url=row.url,
+                content=content,
+                content_type="text/csv",
+                period=row.period,
+                priority=int(row.priority),
+                fetched_at=pd.Timestamp(row.fetched_at).to_pydatetime(),
+            )
+            info = IngestInfo(
+                provider=provider.name,
+                url=row.url,
+                period=row.period,
+                priority=int(row.priority),
+                fetched_at=payload.fetched_at,
+                sha256=row.sha256,
+                raw_path=row.raw_path,
+            )
+            try:
+                batch = provider.parse(payload, spec)
+                result = self.store.apply_batch(
+                    spec.series_id, info, batch.observations, batch.station
+                )
+            except (ProviderError, ValueError) as error:
+                reports.append(PayloadReport(row.url, row.period, "failed", error=str(error)))
+                continue
+            reports.append(
+                PayloadReport(
+                    row.url,
+                    row.period,
+                    "ingested",
+                    result.inserted,
+                    result.updated,
+                    result.unchanged,
+                )
+            )
+        return reports

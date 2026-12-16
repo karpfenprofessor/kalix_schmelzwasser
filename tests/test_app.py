@@ -1,0 +1,171 @@
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+from conftest import daily_rows, hydro_csv, metobs_csv
+
+from kalix.app import create_app, data_page, snow_page, viewer
+from kalix.app.figures import SeriesView, coverage_figure, snow_figure, timeseries_figure
+from kalix.cli import main
+from kalix.context import open_context
+from kalix.services import SnowRequest, default_snow_period, run_snow_model
+
+START, END = "2024-05-01", "2025-08-31"
+
+
+def seasonal(offset: float) -> list[float]:
+    index = pd.date_range(START, END, freq="D")
+    return list(np.round(3 - 14 * np.cos(2 * np.pi * (index.day_of_year - 15) / 365) + offset, 1))
+
+
+@pytest.fixture
+def served(routes):
+    n = len(pd.date_range(START, END))
+    for station, name, offset in (("179960", "Nikkaluokta A", 0.0), ("178970", "Tarfala A", -6.0)):
+        content = metobs_csv(
+            station, name, "Lufttemperatur", daily_rows(START, seasonal(offset), "Y")
+        )
+        routes[f"2/station/{station}/period/corrected-archive/data.csv"] = content
+        routes[f"2/station/{station}/period/latest-months/data.csv"] = content
+    precip = metobs_csv(
+        "179960",
+        "Nikkaluokta A",
+        "Nederbördsmängd",
+        daily_rows(START, [1.5] * n, "G"),
+        window_end_hour=6,
+    )
+    routes["5/station/179960/period/corrected-archive/data.csv"] = precip
+    routes["5/station/179960/period/latest-months/data.csv"] = precip
+    routes["1/station/1456/period/corrected-archive/data.csv"] = hydro_csv(
+        "1456", daily_rows(START, [20.0] * n, "G")
+    )
+    return routes
+
+
+@pytest.fixture
+def context(project, smhi, served):
+    context = open_context(project, providers={"smhi": smhi})
+    yield context
+    context.close()
+
+
+@pytest.fixture
+def synced(context):
+    assert "0 geändert" in data_page.run_sync(context, archive=False)
+    return context
+
+
+def test_app_builds_layout_with_three_tabs(context):
+    app = create_app(context)
+    tabs = app.layout.children[1]
+    assert [tab.label for tab in tabs.children] == ["Chart Viewer", "SWE-Modell", "Daten & Sync"]
+    assert len(app.callback_map) >= 4
+
+
+def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
+    ids = [spec.series_id for spec in context.catalog.series]
+    empty = viewer.update_viewer(context, ids, START, END, "D", [])
+    assert "Keine Daten" in empty.layout.annotations[0].text
+    data_page.run_sync(context, archive=False)
+    figure = viewer.update_viewer(context, ids, START, END, "D", ["mark"])
+    names = [trace.name for trace in figure.data]
+    assert "Tarfala A – Temperatur" in names
+    assert any("(O/Y)" in name for name in names)  # flagged markers for non-G values
+    monthly = viewer.update_viewer(context, ids, START, END, "M", [])
+    assert len(monthly.data[0].x) == 16
+    assert (
+        "Bitte" in viewer.update_viewer(context, [], START, END, "D", []).layout.annotations[0].text
+    )
+
+
+def test_snow_model_runs_with_defaults_and_reports_gaps(synced):
+    warmup, start, end = default_snow_period(synced)
+    assert (warmup, start, end) == ("2024-05-01", "2024-09-01", "2025-08-31")
+    figure, messages, stored = snow_page.update_snow(
+        synced,
+        start,
+        end,
+        warmup,
+        [0.5, 0.5],
+        3,
+        -1,
+        1,
+        0,
+        "2, 3, 5",
+        "0.75/0.25; 0.5/0.5; 0.25/0.75",
+    )
+    assert stored is not None and "combined_swe_mm" in stored["csv"]
+    assert (
+        stored["metadata"]["series"]["tarfala_temperature_c"]
+        == "smhi:178970:air_temperature_daily_mean"
+    )
+    assert any(trace.name == "Kaalasjärvi – Abfluss" for trace in figure.data)
+    assert "Konvergenz" in str(messages)
+    json.dumps(stored["metadata"], default=str)
+
+    outcome = run_snow_model(
+        synced,
+        SnowRequest("2024-04-01", "2024-09-01", "2025-08-31", {"nikkaluokta": 1, "tarfala": 1}),
+    )
+    assert outcome.result is None and "Missing forcing" in outcome.error
+    assert "available from 2024-05-01" in outcome.error
+
+
+def test_snow_weights_are_normalized_and_bad_input_reported(synced):
+    outcome = run_snow_model(
+        synced,
+        SnowRequest("2024-05-01", "2024-09-01", "2025-08-31", {"nikkaluokta": 2, "tarfala": 2}),
+    )
+    assert outcome.error is None and "normalized" in outcome.notices[0]
+    _, messages, stored = snow_page.update_snow(
+        synced, "2024-09-01", "2025-08-31", "2024-05-01", [0.5, 0.5], 3, -1, 1, 0, "zwei", "0.5/0.5"
+    )
+    assert stored is None and "Ungültige" in str(messages)
+    assert snow_page.parse_weight_sets("0.75/0.25; 0.5/0.5") == ((0.75, 0.25), (0.5, 0.5))
+
+
+def test_data_page_tables_after_sync(synced):
+    rows, coverage, ingests = data_page.refresh(synced)
+    assert len(rows) == 4 and {row["Fehler"] for row in rows} == {""}
+    assert {row["Status"] for row in ingests} == {"ok"}
+    assert coverage.data[0].type == "heatmap"
+    assert "0 neu" in data_page.run_sync(synced, archive=False)
+
+
+def test_figure_builders_handle_units_and_empty_input():
+    index = pd.date_range("2024-01-01", periods=3, freq="D")
+    frame = pd.DataFrame(
+        {"a": [1.0, None, 3.0], "a_quality": ["G", None, "Y"], "b": [5.0, 6.0, 7.0]}, index=index
+    )
+    figure = timeseries_figure(frame, [SeriesView("a", "A", "°C"), SeriesView("b", "B", "mm")])
+    assert len(figure.data) == 2 and figure.data[1].yaxis == "y2"
+    assert figure.data[0].connectgaps is False
+    assert "Keine Daten" in timeseries_figure(frame.iloc[0:0], []).layout.annotations[0].text
+    assert "Keine" in snow_figure(pd.DataFrame(), {}).layout.annotations[0].text
+    assert "synchronisieren" in coverage_figure(pd.DataFrame(), {}).layout.annotations[0].text
+
+
+def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys):
+    import kalix.cli
+
+    monkeypatch.setattr(
+        kalix.cli, "open_context", lambda root: open_context(root, providers={"smhi": smhi})
+    )
+    root = ["--root", str(project)]
+    assert main([*root, "init"]) == 0
+    assert main([*root, "sync"]) == 0
+    assert main([*root, "sync"]) == 0
+    output = capsys.readouterr().out
+    assert output.rstrip().endswith("Total: 0 inserted, 0 updated.")
+    assert main([*root, "status"]) == 0
+    target = project / "exports" / "kalix.csv"
+    assert main([*root, "export", str(target), "--series", "tarfala_temperature_c"]) == 0
+    exported = pd.read_csv(target, index_col="date")
+    assert list(exported.columns) == [
+        "tarfala_temperature_c",
+        "tarfala_temperature_c_quality",
+        "tarfala_temperature_c_missing",
+    ]
+    assert main([*root, "export", str(project / "x.txt")]) == 2
+    assert main([*root, "sync", "--series", "unknown"]) == 1

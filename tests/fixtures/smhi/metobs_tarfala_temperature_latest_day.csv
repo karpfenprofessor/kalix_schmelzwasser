@@ -1,0 +1,26 @@
+﻿Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Tarfala A;178970;SMHIs stationsnät;2.0
+
+Parameternamn;Beskrivning;Enhet
+Lufttemperatur;medelvärde 1 dygn, 1 gång/dygn, kl 00;celsius
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+1995-11-01 00:00:00;2026-12-16 17:20:14;1143.653;67.9124;18.6101
+
+Från Datum Tid (UTC);Till Datum Tid (UTC);Representativt dygn;Lufttemperatur;Kvalitet;;Tidsutsnitt:
+2026-12-15 00:00:01;2026-12-16 00:00:00;2026-12-15;-8.5;Y;;Data från senaste dygnet
+;;;;;;Tidsperiod (fr.o.m.) = 2026-12-15 16:00:01 (UTC)
+;;;;;;Tidsperiod (t.o.m.) = 2026-12-16 17:00:00 (UTC)
+;;;;;;Medelvärdet är beräknat för = 24 timmar
+;;;;;;
+;;;;;;Kvalitetskoderna:
+;;;;;;Grön (G) = Kontrollerade och godkända värden.
+;;;;;;Gul (Y) = Misstänkta eller aggregerade värden. Grovt kontrollerade arkivdata och okontrollerade realtidsdata (senaste 2 tim).
+;;;;;;
+;;;;;;Nätinformation:
+;;;;;;SMHIs Stationsnät: Data samlas in och lagras i SMHIs databaser. Data kvalitetskontrolleras vilket innebär att felaktiga data korrigeras och att databortfall kompletteras utifrån expertbedömning där det är möjligt. De flesta stationerna övervakas, inspekteras och underhålls löpande av SMHI.
+;;;;;;Övriga stationer: Data samlas in och lagras i SMHIs databaser. Datakvaliteten är för SMHI okänd då SMHI varken utför kvalitetskontroll på data eller inspektioner på stationerna.
+;;;;;;
+;;;;;;Möjliga orsaker till saknade data:
+;;;;;;– stationen eller givaren har varit ur funktion.
+;;;;;;– stationen har endast levererat värden med kvalitetskod Röd (R). Dessa levereras ej.

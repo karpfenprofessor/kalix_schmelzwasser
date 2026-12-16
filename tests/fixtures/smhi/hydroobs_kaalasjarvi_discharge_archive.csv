@@ -1,0 +1,24 @@
+﻿Stationsnamn;StationsId;Stationsnät;Stationens latitud;Stationens longitud
+KAALASJÄRVI;1456;SMHIs stationsnät;67.7445;20.0199
+
+Parameternamn;Enhet
+Vattenföring (Dygn);m³/s
+
+Datum (svensk sommartid);Vattenföring (Dygn);Kvalitet;;
+1946-11-03;20.0;G;;;Tidsperiod (fr.o.m.) = 1946-11-01
+1946-11-04;20.0;G;;;Tidsperiod (t.o.m.) = 2026-12-15
+1946-11-05;19.7;G;;;
+1946-11-06;19.7;G;;;
+1946-11-07;19.7;G;;;
+1946-11-08;19.7;G;;;Kvalitetskoderna:
+1946-11-09;19.2;G;;;Grön (G) = Kontrollerade och godkända värden.
+1946-11-10;19.2;G;;;Gul (Y) = Grovt kontrollerade värden.
+1946-11-11;18.8;G;;;Orange (O) = Okontrollerade värden.
+1946-11-12;18.4;G;;;
+1946-11-13;17.5;G;;;Nätinformation:
+1946-11-14;17.0;G;;;SMHIs stationsnät: Data samlas in och lagras i SMHIs databaser. Data rimlighetskontrolleras vilket innebär att felaktiga data korrigeras och att databortfall kompletteras utifrån expertbedömning där det är möjligt. Fysiska stationer övervakas, inspekteras och underhålls löpande av SMHI.
+1946-11-15;16.6;G;;;Övriga stationer: Stationerna ingår ej i SMHIs stationsnät men data samlas in och lagras i SMHIs databaser genom avtal med en tredje part.
+2026-12-12;11.8;O;
+2026-12-13;11.7;O;
+2026-12-14;11.5;O;
+2026-12-15;11.3;O;

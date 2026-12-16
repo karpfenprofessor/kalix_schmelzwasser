@@ -1,1 +1,3 @@
-"""Tools for daily weather analysis and spring river-flow prediction."""
+"""Local weather and hydrology time-series application (API sync, storage, viewer, snow model)."""
+
+__version__ = "0.2.0"

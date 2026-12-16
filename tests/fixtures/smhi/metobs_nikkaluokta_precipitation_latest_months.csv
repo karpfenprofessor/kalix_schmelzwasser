@@ -1,0 +1,18 @@
+﻿Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Nikkaluokta A;179960;SMHIs stationsnät;2.0
+
+Parameternamn;Beskrivning;Enhet
+Nederbördsmängd;summa 1 dygn, 1 gång/dygn, kl 06;millimeter
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+1991-02-01 00:00:00;1995-10-31 23:59:59;470.0;67.8488;19.0233
+1995-11-01 00:00:00;2026-12-16 16:20:22;466.765;67.8527;19.0212
+
+Från Datum Tid (UTC);Till Datum Tid (UTC);Representativt dygn;Nederbördsmängd;Kvalitet;;Tidsutsnitt:
+2026-08-07 06:00:01;2026-08-08 06:00:00;2026-08-07;0.0;G;;Data från senaste fyra månaderna
+2026-08-08 06:00:01;2026-08-09 06:00:00;2026-08-08;0.3;G;;Tidsperiod (fr.o.m.) = 2026-08-08 00:00:01 (UTC)
+2026-08-09 06:00:01;2026-08-10 06:00:00;2026-08-09;1.1;G;;Tidsperiod (t.o.m.) = 2026-12-16 16:00:00 (UTC)
+2026-08-10 06:00:01;2026-08-11 06:00:00;2026-08-10;0.0;G;;Värdet är summerat över = 24 timmar
+2026-08-11 06:00:01;2026-08-12 06:00:00;2026-08-11;0.0;G;;
+2026-08-12 06:00:01;2026-08-13 06:00:00;2026-08-12;0.0;G;;Kvalitetskoderna:
+2026-08-13 06:00:01;2026-08-14 06:00:00;2026-08-13;0.8;G;;Grön (G) = Kontrollerade och godkända värden.

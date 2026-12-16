@@ -1,0 +1,18 @@
+﻿Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
+Nikkaluokta A;179960;SMHIs stationsnät;2.0
+
+Parameternamn;Beskrivning;Enhet
+Lufttemperatur;medelvärde 1 dygn, 1 gång/dygn, kl 00;celsius
+
+Tidsperiod (fr.o.m);Tidsperiod (t.o.m);Höjd (meter över havet);Latitud (decimalgrader);Longitud (decimalgrader)
+1988-12-01 00:00:00;1995-10-31 23:59:59;470.0;67.8488;19.0233
+1995-11-01 00:00:00;2026-12-16 16:20:18;466.765;67.8527;19.0212
+
+Från Datum Tid (UTC);Till Datum Tid (UTC);Representativt dygn;Lufttemperatur;Kvalitet;;Tidsutsnitt:
+2026-08-08 00:00:01;2026-08-09 00:00:00;2026-08-08;10.3;Y;;Data från senaste fyra månaderna
+2026-08-09 00:00:01;2026-08-10 00:00:00;2026-08-09;9.7;Y;;Tidsperiod (fr.o.m.) = 2026-08-08 00:00:01 (UTC)
+2026-08-10 00:00:01;2026-08-11 00:00:00;2026-08-10;10.7;Y;;Tidsperiod (t.o.m.) = 2026-12-16 16:00:00 (UTC)
+2026-08-11 00:00:01;2026-08-12 00:00:00;2026-08-11;7.3;Y;;Medelvärdet är beräknat för = 24 timmar
+2026-08-12 00:00:01;2026-08-13 00:00:00;2026-08-12;8.4;Y;;
+2026-08-13 00:00:01;2026-08-14 00:00:00;2026-08-13;8.3;Y;;Kvalitetskoderna:
+2026-08-14 00:00:01;2026-08-15 00:00:00;2026-08-14;13.4;Y;;Grön (G) = Kontrollerade och godkända värden.
