@@ -20,7 +20,7 @@ import pandas as pd
 
 from kalix.core.models import SeriesMeta, SeriesSpec, Station, validate_observations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class StoreLockedError(RuntimeError):
@@ -505,6 +505,100 @@ class TimeSeriesStore:
             columns[f"{spec.alias}_quality"] = part["quality_raw"].astype(object)
             columns[f"{spec.alias}_missing"] = part["value"].isna()
         return pd.DataFrame(columns, index=calendar)
+
+    # -- preparation (derived series) -----------------------------------------------
+    def write_preparation(
+        self,
+        series_id: str,
+        donor_series_id: str,
+        frame: pd.DataFrame,
+        fits: pd.DataFrame,
+        summary: dict,
+    ) -> None:
+        """Replace one series' preparation atomically.
+
+        ``frame`` has columns label_date, value, source, uncertainty; missing days are skipped.
+        Observations are not touched.
+        """
+        filled = frame.loc[frame["source"] != "missing"]
+        rows = filled.assign(series_id=series_id, donor_series_id=None)
+        rows.loc[rows["source"] == "regression", "donor_series_id"] = donor_series_id
+        fit_rows = fits.assign(series_id=series_id, donor_series_id=donor_series_id)
+        with self._lock:
+            con = self._con
+            con.execute("BEGIN TRANSACTION")
+            try:
+                con.execute("DELETE FROM prepared_observations WHERE series_id = ?", [series_id])
+                con.execute("DELETE FROM preparation_fits WHERE series_id = ?", [series_id])
+                con.execute("DELETE FROM preparation_summary WHERE series_id = ?", [series_id])
+                con.register("prepared_frame", rows)
+                con.execute(
+                    """
+                    INSERT INTO prepared_observations
+                    SELECT series_id, CAST(label_date AS DATE), CAST(value AS DOUBLE),
+                           CAST(source AS VARCHAR), CAST(donor_series_id AS VARCHAR),
+                           CAST(uncertainty AS DOUBLE)
+                    FROM prepared_frame
+                    """
+                )
+                con.unregister("prepared_frame")
+                con.register("fit_frame", fit_rows)
+                con.execute(
+                    """
+                    INSERT INTO preparation_fits
+                    SELECT series_id, donor_series_id, month, pairs, slope, intercept, r2,
+                           residual_sd, accepted, reason
+                    FROM fit_frame
+                    """
+                )
+                con.unregister("fit_frame")
+                con.execute(
+                    "INSERT INTO preparation_summary VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        series_id,
+                        donor_series_id,
+                        _now(),
+                        summary["observed_days"],
+                        summary["interpolated_days"],
+                        summary["regression_days"],
+                        summary["missing_days"],
+                        summary["holdout_pairs"],
+                        summary["holdout_bias"],
+                        summary["holdout_rmse"],
+                    ],
+                )
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+
+    def read_prepared(
+        self,
+        series_ids: Sequence[str],
+        start: str | datetime | None = None,
+        end: str | datetime | None = None,
+    ) -> pd.DataFrame:
+        """Prepared daily values (observed and filled days) for the given series."""
+        frame = self._query(
+            """
+            SELECT series_id, label_date::TIMESTAMP AS label_date, value, source,
+                   donor_series_id, uncertainty
+            FROM prepared_observations
+            WHERE list_contains(?, series_id)
+              AND (?::DATE IS NULL OR label_date >= ?::DATE)
+              AND (?::DATE IS NULL OR label_date <= ?::DATE)
+            ORDER BY series_id, label_date
+            """,
+            [list(series_ids), start, start, end, end],
+        )
+        frame["value"] = frame["value"].astype("float64")
+        return frame
+
+    def preparation_fits(self) -> pd.DataFrame:
+        return self._query("SELECT * FROM preparation_fits ORDER BY series_id, month")
+
+    def preparation_summary(self) -> pd.DataFrame:
+        return self._query("SELECT * FROM preparation_summary ORDER BY series_id")
 
     def ingest_history(self, limit: int = 50) -> pd.DataFrame:
         return self._query(

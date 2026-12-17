@@ -10,6 +10,7 @@ import pandas as pd
 
 from kalix.context import AppContext, open_context
 from kalix.providers import ProviderError
+from kalix.services import prepare_all, sync_and_prepare
 from kalix.storage import StoreLockedError
 
 
@@ -28,13 +29,25 @@ def cmd_init(context: AppContext, _args) -> int:
 
 def cmd_sync(context: AppContext, args) -> int:
     specs = context.catalog.select(_series_keys(args.series))
-    reports = context.sync.sync(specs, force_full=args.archive)
+    reports, prepared = sync_and_prepare(context, specs, force_full=args.archive)
     for report in reports:
         print(report.summary())
     inserted = sum(report.inserted for report in reports)
     updated = sum(report.updated for report in reports)
     print(f"Total: {inserted} inserted, {updated} updated.")
+    for item in prepared:
+        print(f"Prepared {item.summary()}")
     return 0 if all(report.ok for report in reports) else 1
+
+
+def cmd_prepare(context: AppContext, _args) -> int:
+    reports = prepare_all(context)
+    if not reports:
+        print("No preparation configured ([preparation] in config/catalog.toml).")
+        return 0
+    for item in reports:
+        print(item.summary())
+    return 0
 
 
 def cmd_status(context: AppContext, _args) -> int:
@@ -112,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--archive", action="store_true", help="Also re-download quality-controlled archives."
     )
     commands.add_parser("status", help="Show coverage, sync state, and recent ingests.")
+    commands.add_parser("prepare", help="Rebuild gap-filled temperature series from the store.")
     reparse = commands.add_parser("reparse", help="Re-apply archived raw payloads.")
     reparse.add_argument("--series", help="Comma-separated aliases or series ids.")
     export = commands.add_parser("export", help="Write a wide daily table (.csv or .parquet).")
@@ -130,6 +144,7 @@ COMMANDS = {
     "init": cmd_init,
     "sync": cmd_sync,
     "status": cmd_status,
+    "prepare": cmd_prepare,
     "reparse": cmd_reparse,
     "export": cmd_export,
     "app": cmd_app,

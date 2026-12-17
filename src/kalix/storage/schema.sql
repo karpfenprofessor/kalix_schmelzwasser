@@ -1,5 +1,5 @@
--- Schema version 2. Applied by kalix.storage.store.TimeSeriesStore.
--- Statements are idempotent; version 2 adds the station detail columns below.
+-- Schema version 3. Applied by kalix.storage.store.TimeSeriesStore.
+-- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 
@@ -103,4 +103,43 @@ CREATE TABLE IF NOT EXISTS sync_state (
     last_full_sync TIMESTAMP,
     last_checked TIMESTAMP,
     last_error VARCHAR
+);
+
+-- Version 3: prepared (derived) temperature series. Observations are never changed;
+-- these tables hold the filled daily values with their source and fit statistics.
+CREATE TABLE IF NOT EXISTS prepared_observations (
+    series_id VARCHAR NOT NULL,
+    label_date DATE NOT NULL,
+    value DOUBLE NOT NULL,
+    source VARCHAR NOT NULL,          -- observed | interpolated | regression
+    donor_series_id VARCHAR,          -- regression days only: the donor used
+    uncertainty DOUBLE,               -- regression days only: residual SD of the monthly fit
+    PRIMARY KEY (series_id, label_date)
+);
+
+CREATE TABLE IF NOT EXISTS preparation_fits (
+    series_id VARCHAR NOT NULL,
+    donor_series_id VARCHAR NOT NULL,
+    month INTEGER NOT NULL,
+    pairs INTEGER NOT NULL,
+    slope DOUBLE,
+    intercept DOUBLE,
+    r2 DOUBLE,
+    residual_sd DOUBLE,
+    accepted BOOLEAN NOT NULL,
+    reason VARCHAR,
+    PRIMARY KEY (series_id, month)
+);
+
+CREATE TABLE IF NOT EXISTS preparation_summary (
+    series_id VARCHAR PRIMARY KEY,
+    donor_series_id VARCHAR NOT NULL,
+    prepared_at TIMESTAMP NOT NULL,
+    observed_days INTEGER NOT NULL,
+    interpolated_days INTEGER NOT NULL,
+    regression_days INTEGER NOT NULL,
+    missing_days INTEGER NOT NULL,
+    holdout_pairs INTEGER NOT NULL,
+    holdout_bias DOUBLE,
+    holdout_rmse DOUBLE
 );

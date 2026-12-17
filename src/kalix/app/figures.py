@@ -266,3 +266,88 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
         legend={"orientation": "h", "y": 1.02, "x": 0},
     )
     return figure
+
+
+PREPARATION_LABELS = {
+    "missing": "ohne Wert",
+    "observed": "beobachtet",
+    "interpolated": "interpoliert",
+    "regression": "regressiert",
+}
+# Neutral for observed days so that filled days stand out; the two filled sources
+# use the first validated categorical slots of the reference palette.
+PREPARATION_COLORS = {
+    "missing": "#eef2f7",
+    "observed": "#9aa5b5",
+    "interpolated": "#f47230",
+    "regression": "#00b894",
+}
+_PREPARATION_CODES = {"missing": 0, "observed": 1, "interpolated": 2, "regression": 3}
+_MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+
+
+def preparation_figure(source: pd.Series, title: str = "") -> go.Figure:
+    """Year × day heatmap of how each day was obtained (observed, filled, or missing)."""
+    if source.empty:
+        return empty_figure("Keine aufbereiteten Daten.")
+    keys = list(PREPARATION_LABELS)
+    index = pd.DatetimeIndex(source.index)
+    # Day-of-year on a fixed leap-year axis, so columns line up across years.
+    column = pd.to_datetime("2000-" + index.strftime("%m-%d")).day_of_year
+    frame = pd.DataFrame(
+        {
+            "year": index.year,
+            "column": column,
+            "code": source.map(_PREPARATION_CODES).to_numpy(),
+            "text": [
+                f"{day:%Y-%m-%d}: {PREPARATION_LABELS[label]}"
+                for day, label in zip(index, source.to_numpy(), strict=True)
+            ],
+        }
+    )
+    codes = frame.pivot(index="year", columns="column", values="code").reindex(
+        columns=range(1, 367)
+    )
+    texts = frame.pivot(index="year", columns="column", values="text").reindex(
+        index=codes.index, columns=range(1, 367)
+    )
+    colors = [PREPARATION_COLORS[key] for key in keys]
+    scale = []
+    for position, color in enumerate(colors):
+        scale += [[position / 4, color], [(position + 1) / 4, color]]
+    figure = go.Figure(
+        go.Heatmap(
+            z=codes.to_numpy(dtype="float64"),
+            x=codes.columns,
+            y=codes.index,
+            text=texts.to_numpy(),
+            hovertemplate="%{text}<extra></extra>",
+            colorscale=scale,
+            zmin=-0.5,
+            zmax=3.5,
+            showscale=False,
+            xgap=0,
+            ygap=1,
+        )
+    )
+    for key in keys:  # legend entries; invisible traces carry the colors
+        figure.add_trace(
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="markers",
+                marker={"symbol": "square", "size": 12, "color": PREPARATION_COLORS[key]},
+                name=PREPARATION_LABELS[key],
+            )
+        )
+    month_starts = [pd.Timestamp(2000, month, 1).day_of_year for month in range(1, 13)]
+    figure.update_xaxes(tickvals=month_starts, ticktext=list(_MONTHS), showgrid=False)
+    figure.update_yaxes(autorange="reversed", dtick=5, showgrid=False)
+    figure.update_layout(
+        title=title,
+        template="plotly_white",
+        height=max(320, 16 * len(codes.index) + 150),
+        margin={"l": 50, "r": 20, "t": 60, "b": 40},
+        legend={"orientation": "h", "y": 1.12, "x": 0},
+    )
+    return figure

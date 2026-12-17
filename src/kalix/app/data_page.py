@@ -7,7 +7,7 @@ from dash import Dash, Input, Output, State, dcc, html
 
 from kalix.app.figures import coverage_figure, station_map_figure
 from kalix.context import AppContext
-from kalix.services import coverage_tables
+from kalix.services import coverage_tables, sync_and_prepare
 
 
 def _date(value) -> str:
@@ -198,11 +198,12 @@ def layout(_context: AppContext) -> html.Div:
 
 
 def run_sync(context: AppContext, archive: bool) -> str:
-    reports = context.sync.sync(context.catalog.series, force_full=archive)
+    reports, prepared = sync_and_prepare(context, context.catalog.series, force_full=archive)
     lines = [report.summary() for report in reports]
     inserted = sum(report.inserted for report in reports)
     updated = sum(report.updated for report in reports)
     lines.append(f"Gesamt: {inserted} neu, {updated} geändert.")
+    lines += [f"Aufbereitet: {item.summary()}" for item in prepared]
     return "\n".join(lines)
 
 

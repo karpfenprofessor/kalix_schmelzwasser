@@ -16,7 +16,7 @@ Python 3.12 via uv. On this Windows machine use the project-local `.\.tools\uv.e
 .\.tools\uv.exe run pytest tests/test_sync.py::test_second_sync_is_incremental_noop
 .\.tools\uv.exe run pytest -m network                       # live SMHI requests
 .\.tools\uv.exe run ruff check . ; .\.tools\uv.exe run ruff format --check .
-.\.tools\uv.exe run kalix init | sync | status | reparse | export <file> | app
+.\.tools\uv.exe run kalix init | sync | status | prepare | reparse | export <file> | app
 ```
 
 DuckDB permits one writer process: CLI commands fail with `StoreLockedError` while `kalix app` is running.
@@ -29,10 +29,11 @@ Layering (keep it): `providers` (fetch + parse, no store/UI) → `sync.SyncServi
 - **Provider contract** (`providers/base.py`): `fetch()` returns `RawPayload`s (raw bytes + period + priority), `parse()` returns observations with `OBSERVATION_COLUMNS`. Fetch and parse are separate so payloads are archived (`data/raw/<provider>/<sha256>`) before parsing and can be re-applied with `kalix reparse`.
 - **Idempotency**: an unchanged payload hash for the same URL is a no-op. `apply_batch` runs in one transaction; a row is replaced only by equal-or-higher priority (SMHI `corrected-archive` 20 > `latest-months` 10), and replaced rows go to `observation_revisions`. Sync mode is FULL on first sync, after a failed full sync, or after `archive_refresh_days`.
 - **SMHI specifics** (`providers/smhi/`): metobs CSVs carry UTC windows and a "Representativt dygn" label; hydroobs has only a local date and no `latest-months` period. Footnotes sit right of the quality column, also on otherwise empty rows. The quality code `Y` means "suspect" in metobs but "coarsely checked" in hydroobs (mapping in `catalog.py`).
+- **Preparation** (`analysis/preparation.py`): monthly donor regression and short-gap interpolation for temperature series, with leave-one-year-out holdout error; `services.prepare_all` writes the derived tables; the snow model reads prepared temperatures by default (`forcing_frame`).
 - **Snow model** (`analysis/snow.py`, `snow_scenarios.py`): N zones (temperature column + weight summing to 1) with shared precipitation; the scenario grid is melt factors × weight sets with a warm-up convergence check (initial 0 vs 1000 mm). Missing forcing raises `ForcingGapError` listing the gaps.
 
 ## Data rules
 
-- Never interpolate, zero-fill, or quality-filter stored data; missing stays NULL/NaN. Do not filter to SMHI code `G`: all temperature values are `Y`.
+- Never interpolate, zero-fill, or quality-filter stored observations; missing stays NULL/NaN. Do not filter to SMHI code `G`: all temperature values are `Y`. The only fills live in the derived `prepared_observations` table (`analysis/preparation.py`): temperatures only, donor regression (monthly fit, R² ≥ 0.8) then interpolation of gaps ≤ 3 days, each day flagged with its source. Precipitation is never prepared. Quality codes are ignored for selection.
 - Aggregation (`analysis/resample.py`) yields a value only for complete periods.
 - Tests run offline: use `httpx.MockTransport` via the `routes`/`smhi` fixtures in `tests/conftest.py`, which also builds synthetic SMHI CSVs (`metobs_csv`, `hydro_csv`). `tests/fixtures/smhi/` holds trimmed real responses for parser tests.

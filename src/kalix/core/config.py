@@ -29,10 +29,32 @@ class SnowConfig:
 
 
 @dataclass(frozen=True)
+class PreparationConfig:
+    """Gap filling for temperature series: donor regression, then short interpolation.
+
+    ``donors`` maps a temperature alias to the alias of the other station it is
+    regressed on. Only the configured pairs are used; no station is inferred.
+    """
+
+    donors: tuple[tuple[str, str], ...]
+    max_interp_days: int = 3
+    min_overlap_days: int = 60
+    min_r2: float = 0.8
+
+    def donor_for(self, alias: str) -> str | None:
+        return dict(self.donors).get(alias)
+
+    @property
+    def aliases(self) -> tuple[str, ...]:
+        return tuple(target for target, _ in self.donors)
+
+
+@dataclass(frozen=True)
 class Catalog:
     series: tuple[SeriesSpec, ...]
     archive_refresh_days: int = 30
     snow: SnowConfig | None = None
+    preparation: PreparationConfig | None = None
 
     def __post_init__(self) -> None:
         seen_ids, seen_aliases = set(), set()
@@ -50,6 +72,13 @@ class Catalog:
             unknown = [alias for alias in needed if alias not in seen_aliases]
             if unknown:
                 raise ValueError(f"Snow configuration references unknown series: {unknown}.")
+        if self.preparation:
+            for target, donor in self.preparation.donors:
+                if target == donor:
+                    raise ValueError(f"Series {target} cannot be its own donor.")
+                missing = [alias for alias in (target, donor) if alias not in seen_aliases]
+                if missing:
+                    raise ValueError(f"Preparation references unknown series: {missing}.")
 
     def by_alias(self, alias: str) -> SeriesSpec:
         for spec in self.series:
@@ -103,10 +132,22 @@ def parse_catalog(text: str) -> Catalog:
                 for zone in raw.get("zones", [])
             ),
         )
+    preparation = None
+    if "preparation" in data:
+        raw = data["preparation"]
+        preparation = PreparationConfig(
+            donors=tuple(
+                (str(target), str(donor)) for target, donor in raw.get("donors", {}).items()
+            ),
+            max_interp_days=int(raw.get("max_interp_days", 3)),
+            min_overlap_days=int(raw.get("min_overlap_days", 60)),
+            min_r2=float(raw.get("min_r2", 0.8)),
+        )
     return Catalog(
         series=series,
         archive_refresh_days=int(settings.get("archive_refresh_days", 30)),
         snow=snow,
+        preparation=preparation,
     )
 
 

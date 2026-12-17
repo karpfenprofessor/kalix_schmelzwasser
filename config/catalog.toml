@@ -31,6 +31,19 @@ parameter = "discharge_daily_mean"
 alias = "kaalasjarvi_discharge_m3_s"
 label = "Kaalasjärvi – Abfluss"
 
+# Gap filling for temperature series (see README, "Datenaufbereitung"). Each
+# temperature series is regressed on its donor station, monthly; gaps of at most
+# max_interp_days without donor values are interpolated. Precipitation is never
+# prepared. Only the stations listed here are used.
+[preparation]
+max_interp_days = 3
+min_overlap_days = 60
+min_r2 = 0.8
+
+[preparation.donors]
+nikkaluokta_temperature_c = "tarfala_temperature_c"
+tarfala_temperature_c = "nikkaluokta_temperature_c"
+
 # Default assignment for the snow model page. Weights are illustrative
 # assumptions, not measured catchment elevation fractions.
 [snow]

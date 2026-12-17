@@ -21,6 +21,7 @@ Ist `uv` im `PATH`, kann es `.\.tools\uv.exe` ersetzen.
 | --- | --- |
 | `kalix sync [--series a,b] [--archive]` | Neue Daten holen; `--archive` lädt das geprüfte Archiv erneut |
 | `kalix status` | Abdeckung, Sync-Stand, letzte Abrufe |
+| `kalix prepare` | Temperaturreihen neu aufbereiten (läuft nach `sync` automatisch) |
 | `kalix reparse` | Archivierte Rohdaten erneut einlesen (z. B. nach Parser-Fix) |
 | `kalix export out.csv\|out.parquet [--series …] [--start …] [--end …]` | Breite Tagestabelle exportieren |
 | `kalix app [--port 8050]` | Weboberfläche |
@@ -34,8 +35,11 @@ DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet d
   1. Oktober bis 31. Juli des Folgejahres: der laufende bzw. kommende Winter und die fünf davor).
   Pro Einheit ein Diagramm; Lücken bleiben als Unterbrechung sichtbar; der
   Originalqualitätscode steht im Tooltip.
+- **Datenaufbereitung** – Lücken der Temperaturreihen: Quelle je Tag als Kalender, Lückenliste
+  mit Ergebnis, Regressionen je Monat (R², Restabweichung, akzeptiert/abgelehnt), Holdout-Fehler.
+  „Neu aufbereiten“ rechnet neu.
 - **SWE-Modell** – Warm-up, Anzeigezeitraum, Zonengewichte, Gradtagfaktor,
-  Phasenschwellen und Szenarioraster einstellen. Ergebnis: zentraler Verlauf,
+  Phasenschwellen, Szenarioraster und Temperaturquelle (aufbereitet / Rohdaten) einstellen. Ergebnis: zentraler Verlauf,
   Szenario-Spannweite, Zonen-SWE und Abfluss; Download als CSV und JSON (Metadaten).
 - **Daten & Sync** – Stationen (Koordinaten, Höhe, Messhöhe, Betreiber, Stationsnetz,
   Aktivstatus, Beobachtungszeitraum, Einzugsgebiet) als Tabelle und Karte (OpenStreetMap,
@@ -113,6 +117,30 @@ Die Schema-Version ist 2. Bestehende Datenbanken werden beim Öffnen automatisch
 3. Serien in `config/catalog.toml` mit `provider = "<name>"` eintragen.
 
 Neue Parameter werden in `kalix.core.models.PARAMETERS` definiert.
+
+### Datenaufbereitung
+
+Beobachtungen werden nie verändert. Die Tab „Datenaufbereitung“ und `kalix prepare`
+erzeugen daraus eine abgeleitete Tabelle `prepared_observations` mit Quelle je Tag
+(`observed`, `interpolated`, `regression`) und, bei Regression, Donor und Restabweichung.
+Für die beiden Temperaturreihen gilt (Konfiguration `[preparation]` in
+`config/catalog.toml`):
+
+1. **Regression auf den Donor** (die andere Temperaturstation, keine neuen Stationen):
+   eine lineare Anpassung je Kalendermonat über alle Jahre, nur an Tagen mit Werten an
+   beiden Stationen. Akzeptiert wird eine Anpassung mit mindestens 60 gemeinsamen Tagen
+   und R² ≥ 0,8. Der Monat fängt Höhen- und Saisonunterschiede ab.
+2. **Interpolation** zwischen beobachteten Nachbarn, nur für Lücken von höchstens
+   3 Tagen, wenn die Regression nicht greift.
+3. Sonst bleibt der Tag offen. Außerhalb der beobachteten Spanne wird nichts ergänzt.
+
+Niederschlag wird nicht aufbereitet. Qualitätscodes spielen keine Rolle: jeder
+gespeicherte Messwert wird verwendet. Die Aufbereitung wird nach jedem erfolgreichen
+Sync neu berechnet. Die Güte der Regression wird per Leave-one-year-out (Holdout)
+geschätzt: Bias und RMSE je Reihe stehen in der Übersicht.
+
+Das SWE-Modell verwendet die aufbereiteten Temperaturen standardmäßig; „Rohdaten“
+schaltet zurück. Niederschlag und Abfluss bleiben unverändert.
 
 ## SWE-Modell
 

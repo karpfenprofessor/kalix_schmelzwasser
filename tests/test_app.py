@@ -1,15 +1,24 @@
 import json
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
 import pytest
 from conftest import daily_rows, fixture_bytes, hydro_csv, metobs_csv
 
-from kalix.app import create_app, data_page, snow_page, viewer
+from kalix.app import create_app, data_page, prep_page, snow_page, viewer
 from kalix.app.figures import SeriesView, coverage_figure, snow_figure, timeseries_figure
+from kalix.app.prep_page import run_preparation, settings_text, update_prep
 from kalix.cli import main
 from kalix.context import open_context
-from kalix.services import SnowRequest, default_snow_period, run_snow_model
+from kalix.services import (
+    SnowRequest,
+    default_snow_period,
+    preparation_gaps,
+    preparation_source,
+    prepare_all,
+    run_snow_model,
+)
 
 START, END = "2024-05-01", "2025-08-31"
 
@@ -61,7 +70,12 @@ def synced(context):
 def test_app_builds_layout_with_three_tabs(context):
     app = create_app(context)
     tabs = app.layout.children[1]
-    assert [tab.label for tab in tabs.children] == ["Chart Viewer", "SWE-Modell", "Daten & Sync"]
+    assert [tab.label for tab in tabs.children] == [
+        "Chart Viewer",
+        "SWE-Modell",
+        "Datenaufbereitung",
+        "Daten & Sync",
+    ]
     assert len(app.callback_map) >= 4
 
 
@@ -154,7 +168,8 @@ def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys)
     assert main([*root, "sync"]) == 0
     assert main([*root, "sync"]) == 0
     output = capsys.readouterr().out
-    assert output.rstrip().endswith("Total: 0 inserted, 0 updated.")
+    assert "Total: 0 inserted, 0 updated." in output
+    assert "Prepared nikkaluokta_temperature_c" in output
     assert main([*root, "status"]) == 0
     target = project / "exports" / "kalix.csv"
     assert main([*root, "export", str(target), "--series", "tarfala_temperature_c"]) == 0
@@ -254,3 +269,107 @@ def test_winter_preset_callback_sets_date_range(context):
     assert any("viewer-period.start_date" in key for key in callback)
     preset = winter_presets()[1]
     assert preset.start.endswith("-10-01") and preset.end.endswith("-07-31")
+
+
+NIKKALUOKTA = "nikkaluokta_temperature_c"
+TARFALA = "tarfala_temperature_c"
+
+
+def _delete_days(context, alias: str, start: str, end: str) -> None:
+    """Remove stored observations to create gaps; preparation is then rebuilt by hand."""
+    series_id = context.catalog.by_alias(alias).series_id
+    context.store._con.execute(
+        "DELETE FROM observations WHERE series_id = ? AND label_date BETWEEN ? AND ?",
+        [series_id, start, end],
+    )
+
+
+def _relax_overlap(context, days: int = 20) -> None:
+    """The synthetic fixture spans two years, so monthly overlaps only just reach 60 days."""
+    preparation = replace(context.catalog.preparation, min_overlap_days=days)
+    context.config = replace(
+        context.config, catalog=replace(context.catalog, preparation=preparation)
+    )
+
+
+def test_preparation_fills_gaps_by_interpolation_regression_or_not_at_all(synced):
+    _relax_overlap(synced)
+    # Both stations miss 10–11 May: interpolated. Only Nikkaluokta misses 10–19 July: regressed
+    # on Tarfala. Both miss 20–30 May: no donor and too long to interpolate: stays open.
+    _delete_days(synced, NIKKALUOKTA, "2024-05-10", "2024-05-11")
+    _delete_days(synced, TARFALA, "2024-05-10", "2024-05-11")
+    _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
+    _delete_days(synced, NIKKALUOKTA, "2024-05-20", "2024-05-30")
+    _delete_days(synced, TARFALA, "2024-05-20", "2024-05-30")
+    reports = prepare_all(synced)
+    assert [report.alias for report in reports] == [NIKKALUOKTA, TARFALA]
+    assert reports[0].interpolated_days == 2
+    assert reports[0].regression_days == 10
+    assert reports[0].missing_days == 11
+
+    source = preparation_source(synced, NIKKALUOKTA)
+    assert source["2024-05-10"] == "interpolated"
+    assert source["2024-07-15"] == "regression"
+    assert source["2024-05-25"] == "missing"
+    assert source.index.max() == pd.Timestamp("2025-08-31")
+
+    series_id = synced.catalog.by_alias(NIKKALUOKTA).series_id
+    prepared = synced.store.read_prepared([series_id])
+    regressed = prepared[prepared["source"] == "regression"]
+    assert regressed["donor_series_id"].eq("smhi:178970:air_temperature_daily_mean").all()
+    assert regressed["uncertainty"].notna().all()
+    observed = prepared[prepared["source"] == "observed"].set_index("label_date")["value"]
+    raw = synced.store.read_long([series_id]).set_index("label_date")["value"]
+    assert (observed == raw.reindex(observed.index)).all()
+
+    gaps = preparation_gaps(synced, NIKKALUOKTA)
+    assert gaps["outcome"].tolist() == ["vollständig gefüllt", "offen", "vollständig gefüllt"]
+
+
+def test_snow_model_uses_prepared_temperatures_by_default(synced):
+    # Both stations miss two days, so Tarfala can only be interpolated.
+    _delete_days(synced, TARFALA, "2024-05-10", "2024-05-11")
+    _delete_days(synced, NIKKALUOKTA, "2024-05-10", "2024-05-11")
+    prepare_all(synced)
+    weights = {"nikkaluokta": 0.5, "tarfala": 0.5}
+    prepared = run_snow_model(
+        synced, SnowRequest("2024-05-01", "2024-09-01", "2025-08-31", weights)
+    )
+    assert prepared.error is None
+    forcing = prepared.result.metadata["forcing"]
+    assert forcing["temperature_source"] == "prepared"
+    assert forcing["sources"][TARFALA]["interpolated"] == 2
+    assert any("interpoliert" in notice for notice in prepared.notices)
+
+    raw = run_snow_model(
+        synced,
+        SnowRequest("2024-05-01", "2024-09-01", "2025-08-31", weights, use_prepared=False),
+    )
+    assert raw.result is None and "Missing forcing" in raw.error
+    assert "2024-05-10" in raw.error
+
+
+def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
+    _relax_overlap(synced)
+    _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
+    assert "Aufbereitet" in run_preparation(synced)
+    summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
+    assert {trace.name for trace in figure.data} >= {"beobachtet", "regressiert"}
+    assert "Nikkaluokta" in str(summary)
+    assert "Interpolation bis" in settings_text(synced.catalog.preparation)
+    assert len(prep_page.fit_rows(synced, NIKKALUOKTA)) == 12
+    assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Ergebnis"] == "vollständig gefüllt"
+    app = create_app(synced)
+    assert len(app.layout.children[1].children) == 4
+
+
+def test_snow_page_source_switch_is_passed_to_the_model(synced):
+    _delete_days(synced, TARFALA, "2024-05-10", "2024-05-11")
+    _delete_days(synced, NIKKALUOKTA, "2024-05-10", "2024-05-11")
+    prepare_all(synced)
+    args = ("2024-09-01", "2025-08-31", "2024-05-01", [0.5, 0.5], 3, -1, 1, 0)
+    scenarios = ("2, 3, 5", "0.75/0.25; 0.5/0.5; 0.25/0.75")
+    _, _, stored = snow_page.update_snow(synced, *args, *scenarios, "prepared")
+    assert stored is not None and stored["metadata"]["forcing"]["temperature_source"] == "prepared"
+    _, messages, stored = snow_page.update_snow(synced, *args, *scenarios, "raw")
+    assert stored is None and "Missing forcing" in str(messages)

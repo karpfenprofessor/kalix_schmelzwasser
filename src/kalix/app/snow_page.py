@@ -91,6 +91,16 @@ def layout(context: AppContext) -> html.Div:
                     html.Label("Zonen (Temperaturreihe, Gewicht)"),
                     *zone_inputs,
                     html.Small(f"Niederschlag für alle Zonen: {precipitation}", className="hint"),
+                    html.Label("Temperaturen"),
+                    dcc.RadioItems(
+                        id="snow-source",
+                        options=[
+                            {"label": "Aufbereitet (Standard)", "value": "prepared"},
+                            {"label": "Rohdaten", "value": "raw"},
+                        ],
+                        value="prepared",
+                        inline=True,
+                    ),
                     html.Label("Gradtagfaktor zentral [mm/(°C·d)]"),
                     dcc.Slider(
                         id="snow-factor",
@@ -152,6 +162,7 @@ def update_snow(
     t_melt,
     scenario_factors: str,
     scenario_weights: str,
+    source: str = "prepared",
 ):
     """Return (figure, messages, stored result) for the current inputs."""
     snow = context.catalog.snow
@@ -170,6 +181,7 @@ def update_snow(
             snow_temperature_c=float(t_snow),
             rain_temperature_c=float(t_rain),
             melt_temperature_c=float(t_melt),
+            use_prepared=source != "raw",
         )
     except (TypeError, ValueError) as error:
         return empty_figure("Ungültige Eingabe."), _messages([str(error)], error=True), None
@@ -223,6 +235,7 @@ def register(app: Dash, context: AppContext) -> None:
         Input("snow-t-melt", "value"),
         Input("snow-scenario-factors", "value"),
         Input("snow-scenario-weights", "value"),
+        Input("snow-source", "value"),
     )
     def _update(*args):
         return update_snow(context, *args)
