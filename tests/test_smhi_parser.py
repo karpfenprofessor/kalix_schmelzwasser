@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pandas as pd
@@ -7,7 +8,12 @@ from conftest import fixture_bytes, hydro_csv, metobs_csv
 from kalix.core.models import SeriesSpec, validate_observations
 from kalix.providers import ProviderError, RawPayload
 from kalix.providers.smhi import SmhiProvider
-from kalix.providers.smhi.parser import SmhiFormatError, parse_smhi_csv
+from kalix.providers.smhi.parser import (
+    SmhiFormatError,
+    parse_smhi_csv,
+    station_details_from_api,
+    station_from_preamble,
+)
 
 TARFALA = SeriesSpec("smhi", "178970", "air_temperature_daily_mean", "tarfala_temperature_c")
 NIKKA_T = SeriesSpec("smhi", "179960", "air_temperature_daily_mean", "nikka_t")
@@ -102,3 +108,45 @@ def test_payload_for_other_station_is_rejected():
     other = SeriesSpec("smhi", "999", "air_temperature_daily_mean", "x")
     with pytest.raises(ProviderError, match="expected 999"):
         parse(other, fixture_bytes("metobs_tarfala_temperature_archive.csv"))
+
+
+def test_station_description_maps_metobs_and_hydro_json():
+    tarfala = station_details_from_api(
+        json.loads(fixture_bytes("station_metobs_tarfala_temperature.json")),
+        "smhi",
+        "metobs",
+    )
+    assert (tarfala.station_id, tarfala.owner, tarfala.network, tarfala.active) == (
+        "178970",
+        "SMHI",
+        "CORE",
+        True,
+    )
+    assert tarfala.first_observation == datetime(1995, 11, 1)
+    assert tarfala.catchment_name is None and tarfala.region is None
+
+    kaalas = station_details_from_api(
+        json.loads(fixture_bytes("station_hydroobs_kaalasjarvi.json")),
+        "smhi",
+        "hydroobs",
+    )
+    assert kaalas.catchment_name == "KALIXÄLVEN"
+    assert kaalas.catchment_number == 4000
+    assert kaalas.catchment_area_km2 == pytest.approx(1472.5)
+    assert kaalas.region == 4
+    assert kaalas.first_observation < datetime(1950, 1, 1)
+
+
+def test_station_description_rejects_unexpected_payload():
+    with pytest.raises(ProviderError, match="Unexpected SMHI station description"):
+        station_details_from_api({"error": "nope"}, "smhi", "metobs")
+
+
+def test_preamble_yields_measuring_height():
+    parsed = parse_smhi_csv(
+        metobs_csv("178970", "Tarfala A", "Lufttemperatur", [("2026-01-01", "1.0", "G")]),
+        "Lufttemperatur",
+    )
+    station = station_from_preamble(parsed, "smhi")
+    assert station.measuring_height_m == pytest.approx(2.0)
+    assert station.owner is None  # owner comes from the description endpoint only

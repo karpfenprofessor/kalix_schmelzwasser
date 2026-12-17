@@ -30,6 +30,7 @@ class SeriesReport:
     mode: FetchMode
     payloads: list[PayloadReport] = field(default_factory=list)
     error: str | None = None
+    notes: list[str] = field(default_factory=list)  # non-fatal, e.g. station lookup failed
 
     @property
     def ok(self) -> bool:
@@ -52,10 +53,11 @@ class SeriesReport:
             + (f" – {p.error}" if p.error else "")
             for p in self.payloads
         ]
-        return (
+        text = (
             f"{self.series_id} [{self.mode.value}]: {self.inserted} inserted, "
             f"{self.updated} updated; " + "; ".join(parts)
         )
+        return text + "".join(f" (Hinweis: {note})" for note in self.notes)
 
 
 class SyncService:
@@ -112,9 +114,24 @@ class SyncService:
             return report
         for payload in payloads:
             report.payloads.append(self._ingest(spec, provider, payload))
+        self._refresh_station(spec, provider, report)
         if mode is FetchMode.FULL and report.ok:
             self.store.mark_full_sync(spec.series_id, self.clock())
         return report
+
+    def _refresh_station(
+        self, spec: SeriesSpec, provider: DataProvider, report: SeriesReport
+    ) -> None:
+        """Update station details on every sync; a failure only adds a note."""
+        fetch_station = getattr(provider, "fetch_station", None)
+        if fetch_station is None:
+            return
+        try:
+            station = fetch_station(spec)
+        except ProviderError as error:
+            report.notes.append(f"Stationsdaten nicht aktualisiert: {error}")
+            return
+        self.store.update_station_details(station)
 
     def _ingest(
         self, spec: SeriesSpec, provider: DataProvider, payload: RawPayload

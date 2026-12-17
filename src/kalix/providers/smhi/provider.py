@@ -6,17 +6,27 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from kalix.core.models import SeriesMeta, SeriesSpec, Station, parameter_info
-from kalix.providers.base import FetchMode, ParsedBatch, ProviderError, RawPayload
+from kalix.providers.base import (
+    FetchMode,
+    ParsedBatch,
+    ProviderError,
+    RawPayload,
+)
 from kalix.providers.smhi.catalog import (
     PARAMETERS,
     PERIOD_PRIORITY,
     data_url,
     quality_class,
     smhi_parameter,
+    station_description_url,
     station_list_url,
 )
 from kalix.providers.smhi.client import SmhiClient
-from kalix.providers.smhi.parser import parse_smhi_csv, station_from_preamble
+from kalix.providers.smhi.parser import (
+    parse_smhi_csv,
+    station_details_from_api,
+    station_from_preamble,
+)
 
 
 class SmhiProvider:
@@ -67,6 +77,20 @@ class SmhiProvider:
                 )
             )
         return stations
+
+    def fetch_station(self, spec: SeriesSpec) -> Station:
+        """Station description (owner, network, activity, catchment) for ``spec``'s station.
+
+        Raises SeriesNotFoundError when SMHI has no description for the station.
+        """
+        parameter = smhi_parameter(spec.parameter)
+        url = station_description_url(parameter, spec.station_id)
+        response = self.client.get(url)
+        try:
+            payload = response.json()
+        except ValueError as error:
+            raise ProviderError(f"Invalid JSON from {url}") from error
+        return station_details_from_api(payload, self.name, parameter.api)
 
     def fetch(self, spec: SeriesSpec, mode: FetchMode) -> list[RawPayload]:
         parameter = smhi_parameter(spec.parameter)

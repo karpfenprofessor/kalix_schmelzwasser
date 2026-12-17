@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 from dash import Dash, Input, Output, State, dcc, html
 
-from kalix.app.figures import coverage_figure
+from kalix.app.figures import coverage_figure, station_map_figure
 from kalix.context import AppContext
 from kalix.services import coverage_tables
 
@@ -24,6 +24,78 @@ def _text(value) -> str:
 
 def _int(value) -> int:
     return 0 if value is None or pd.isna(value) else int(value)
+
+
+def _number(value, decimals: int) -> str:
+    return "" if value is None or pd.isna(value) else f"{float(value):.{decimals}f}"
+
+
+def _yes_no(value) -> str:
+    return "" if value is None or pd.isna(value) else ("Ja" if value else "Nein")
+
+
+def _optional(value):
+    return None if value is None or pd.isna(value) else value
+
+
+def station_records(context: AppContext) -> list[dict]:
+    """One record per configured station, with raw values for the table and the map."""
+    parameters: dict[tuple[str, str], list[str]] = {}
+    for spec in context.catalog.series:
+        parameters.setdefault((spec.provider, spec.station_id), []).append(spec.info.label)
+    stored = {
+        (row["provider"], row["station_id"]): row
+        for row in context.store.stations().to_dict("records")
+    }
+    records = []
+    for key, labels in parameters.items():
+        row = stored.get(key, {})
+        records.append(
+            {
+                "station_id": key[1],
+                "name": _text(row.get("name")) or key[1],
+                "latitude": _optional(row.get("latitude")),
+                "longitude": _optional(row.get("longitude")),
+                "elevation_m": _optional(row.get("elevation_m")),
+                "measuring_height_m": _optional(row.get("measuring_height_m")),
+                "owner": _text(row.get("owner")),
+                "network": _text(row.get("network")),
+                "active": _optional(row.get("active")),
+                "first_observation": _optional(row.get("first_observation")),
+                "last_observation": _optional(row.get("last_observation")),
+                "catchment_name": _text(row.get("catchment_name")),
+                "catchment_area_km2": _optional(row.get("catchment_area_km2")),
+                "parameters": ", ".join(labels),
+            }
+        )
+    return records
+
+
+def station_rows(records: list[dict]) -> list[dict]:
+    return [
+        {
+            "Station": record["name"],
+            "ID": record["station_id"],
+            "Breite": _number(record["latitude"], 4),
+            "Länge": _number(record["longitude"], 4),
+            "Höhe (m ü. M.)": _number(record["elevation_m"], 1),
+            "Messhöhe (m)": _number(record["measuring_height_m"], 1),
+            "Betreiber": record["owner"],
+            "Stationsnetz": record["network"],
+            "Aktiv": _yes_no(record["active"]),
+            "Von": _date(record["first_observation"]),
+            "Bis": _date(record["last_observation"]),
+            "Einzugsgebiet": record["catchment_name"],
+            "Fläche (km²)": _number(record["catchment_area_km2"], 1),
+            "Parameter": record["parameters"],
+        }
+        for record in records
+    ]
+
+
+def refresh_stations(context: AppContext):
+    records = station_records(context)
+    return html_table(station_rows(records)), station_map_figure(records)
 
 
 def series_rows(context: AppContext) -> list[dict]:
@@ -102,6 +174,9 @@ def layout(_context: AppContext) -> html.Div:
                 ],
             ),
             dcc.Loading(html.Pre(id="data-sync-output", className="log")),
+            html.H3("Stationen"),
+            html.Div(id="data-stations"),
+            dcc.Graph(id="data-stations-map"),
             html.H3("Zeitreihen"),
             html.Div(id="data-series"),
             html.H3("Jährliche Vollständigkeit"),
@@ -139,6 +214,14 @@ def register(app: Dash, context: AppContext) -> None:
     )
     def _sync(_clicks, archive, counter):
         return run_sync(context, bool(archive)), (counter or 0) + 1
+
+    @app.callback(
+        Output("data-stations", "children"),
+        Output("data-stations-map", "figure"),
+        Input("data-refresh", "data"),
+    )
+    def _stations(_counter):
+        return refresh_stations(context)
 
     @app.callback(
         Output("data-series", "children"),

@@ -95,5 +95,9 @@ def data_url(parameter: SmhiParameter, station_id: str, period: str) -> str:
     )
 
 
+def station_description_url(parameter: SmhiParameter, station_id: str) -> str:
+    return f"{parameter.base_url}/parameter/{parameter.parameter_id}/station/{station_id}.json"
+
+
 def station_list_url(parameter: SmhiParameter) -> str:
     return f"{parameter.base_url}/parameter/{parameter.parameter_id}.json"

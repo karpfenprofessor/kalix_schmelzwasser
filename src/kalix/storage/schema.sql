@@ -1,4 +1,5 @@
--- Schema version 1. Applied by kalix.storage.store.TimeSeriesStore.
+-- Schema version 2. Applied by kalix.storage.store.TimeSeriesStore.
+-- Statements are idempotent; version 2 adds the station detail columns below.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 
@@ -13,6 +14,19 @@ CREATE TABLE IF NOT EXISTS stations (
     updated_at TIMESTAMP NOT NULL,
     PRIMARY KEY (provider, station_id)
 );
+
+-- Version 2: station details. Position/height come from the data files
+-- (stations table above); the rest from the provider's station description.
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS measuring_height_m DOUBLE;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS owner VARCHAR;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS network VARCHAR;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS active BOOLEAN;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS first_observation TIMESTAMP;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS last_observation TIMESTAMP;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS catchment_name VARCHAR;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS catchment_number INTEGER;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS catchment_area_km2 DOUBLE;
+ALTER TABLE stations ADD COLUMN IF NOT EXISTS region INTEGER;
 
 CREATE TABLE IF NOT EXISTS station_periods (
     provider VARCHAR NOT NULL,

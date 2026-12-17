@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import daily_rows, hydro_csv, metobs_csv
+from conftest import daily_rows, fixture_bytes, hydro_csv, metobs_csv
 
 from kalix.core.models import SeriesSpec
 from kalix.providers import FetchMode
@@ -34,6 +34,8 @@ def served(routes):
     routes[ARCHIVE] = temp_csv("2026-01-01", [1.0, 2.0, 3.0, 4.0], "G")
     routes[RECENT] = temp_csv("2026-01-03", [3.3, 4.0, 5.0])  # preliminary, overlaps archive
     routes[HYDRO] = hydro_csv("1456", daily_rows("2026-01-01", [10.0, None, 12.0], "O"))
+    routes["2/station/178970.json"] = fixture_bytes("station_metobs_tarfala_temperature.json")
+    routes["1/station/1456.json"] = fixture_bytes("station_hydroobs_kaalasjarvi.json")
     return routes
 
 
@@ -55,7 +57,8 @@ def test_second_sync_is_incremental_noop(service, served):
     assert [report.mode for report in reports] == [FetchMode.INCREMENTAL] * 2
     assert sum(report.inserted + report.updated for report in reports) == 0
     assert {p.status for report in reports for p in report.payloads} == {"unchanged"}
-    assert len(served.calls) - calls_before == 2  # latest-months + hydro archive only
+    data_calls = [url for url in served.calls[calls_before:] if "/period/" in url]
+    assert len(data_calls) == 2  # latest-months + hydro archive only
     assert len(service.store.ingest_history()) == 3  # no new ingest rows
 
 
@@ -116,3 +119,19 @@ def test_reparse_reapplies_archived_payloads_without_changes(service, served):
     reports = service.reparse([TEMP, FLOW])
     assert len(reports) == 3
     assert all(r.status == "ingested" and r.inserted == 0 and r.updated == 0 for r in reports)
+
+
+def test_station_description_is_stored_on_sync(service, served):
+    service.sync([TEMP])
+    row = service.store.stations().set_index("station_id").loc["178970"]
+    assert row["owner"] == "SMHI" and row["network"] == "CORE"
+    assert bool(row["active"]) is True
+
+
+def test_failing_station_description_is_a_note_not_a_failure(service, served):
+    del served.responses["2/station/178970.json"]
+    report = service.sync([TEMP])[0]
+    assert report.ok  # observations still ingested
+    assert report.inserted > 0
+    assert any("Stationsdaten nicht aktualisiert" in note for note in report.notes)
+    assert "Hinweis" in report.summary()

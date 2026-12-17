@@ -37,7 +37,9 @@ DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet d
 - **SWE-Modell** – Warm-up, Anzeigezeitraum, Zonengewichte, Gradtagfaktor,
   Phasenschwellen und Szenarioraster einstellen. Ergebnis: zentraler Verlauf,
   Szenario-Spannweite, Zonen-SWE und Abfluss; Download als CSV und JSON (Metadaten).
-- **Daten & Sync** – Serien mit Abdeckung und Lücken, jährliche Vollständigkeit,
+- **Daten & Sync** – Stationen (Koordinaten, Höhe, Messhöhe, Betreiber, Stationsnetz,
+  Aktivstatus, Beobachtungszeitraum, Einzugsgebiet) als Tabelle und Karte (OpenStreetMap,
+  benötigt Internet), Serien mit Abdeckung und Lücken, jährliche Vollständigkeit,
   Abruf-Historie, Sync-Button.
 
 ## Architektur
@@ -84,6 +86,23 @@ Abfluss: Datum in schwedischer Lokalzeit).
 4. SMHI metobs: Erstsync und alle `archive_refresh_days` (Standard 30)
    `corrected-archive` + `latest-months`, sonst nur `latest-months`. SMHI hydroobs
    bietet nur `corrected-archive` (reicht bis gestern) und wird jedes Mal geladen.
+
+### Stationsdaten
+
+Die Stationsinformationen kommen aus zwei Quellen, die sich nicht überschreiben:
+
+- **Datendatei** (CSV-Kopf bei jedem Datenabruf): Name, Breite/Länge, Höhe über dem
+  Meer, Messhöhe über dem Boden (nur metobs), Positionshistorie (`station_periods`).
+- **Stationsbeschreibung** (`…/station/<id>.json`, bei jedem Sync ein zusätzlicher
+  kleiner Abruf je Serie): Betreiber, Stationsnetz (`CORE`/`ADDITIONAL`), Aktivstatus,
+  Beobachtungszeitraum und – nur hydroobs – Einzugsgebiet, Fläche (km²), Region.
+
+Schlägt die Beschreibung fehl, bleiben die Daten vollständig gespeichert; im Sync-Protokoll
+steht dann ein „Hinweis“. Null-Felder der Antwort überschreiben keine gespeicherten Werte.
+Die Beschreibung gilt je Station; metobs-Stationen mit zwei Parametern werden zweimal
+abgefragt, der jeweils letzte Abruf gewinnt.
+
+Die Schema-Version ist 2. Bestehende Datenbanken werden beim Öffnen automatisch ergänzt.
 
 ### Neuen Provider hinzufügen
 

@@ -20,7 +20,7 @@ import pandas as pd
 
 from kalix.core.models import SeriesMeta, SeriesSpec, Station, validate_observations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class StoreLockedError(RuntimeError):
@@ -96,6 +96,8 @@ class TimeSeriesStore:
                 raise RuntimeError(
                     f"Database schema {row[0]} is newer than this program ({SCHEMA_VERSION})."
                 )
+            elif row[0] < SCHEMA_VERSION:
+                self._con.execute("UPDATE schema_version SET version = ?", [SCHEMA_VERSION])
 
     def _query(self, sql: str, params: Sequence | None = None) -> pd.DataFrame:
         with self._lock:
@@ -130,12 +132,21 @@ class TimeSeriesStore:
             )
 
     def _upsert_station(self, station: Station) -> None:
+        """Write the data-file fields (name, position, periods, preamble).
+
+        Only the columns named here are updated, so station details written by
+        ``update_station_details`` survive.
+        """
         self._con.execute(
             """
-            INSERT INTO stations VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO stations (provider, station_id, name, latitude, longitude, elevation_m,
+                                  measuring_height_m, raw_metadata, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (provider, station_id) DO UPDATE SET
                 name = excluded.name, latitude = excluded.latitude,
                 longitude = excluded.longitude, elevation_m = excluded.elevation_m,
+                measuring_height_m = COALESCE(excluded.measuring_height_m,
+                                              stations.measuring_height_m),
                 raw_metadata = excluded.raw_metadata, updated_at = excluded.updated_at
             """,
             [
@@ -145,6 +156,7 @@ class TimeSeriesStore:
                 station.latitude,
                 station.longitude,
                 station.elevation_m,
+                station.measuring_height_m,
                 json.dumps(station.raw, ensure_ascii=False, default=str),
                 _now(),
             ],
@@ -164,6 +176,52 @@ class TimeSeriesStore:
                     period.elevation_m,
                     period.latitude,
                     period.longitude,
+                ],
+            )
+
+    def update_station_details(self, station: Station) -> None:
+        """Write station description fields from the provider's station endpoint.
+
+        Null fields keep their stored value, so a sparse response never erases data.
+        Name, position, and periods are left to the data-file parser.
+        """
+        with self._lock:
+            self._con.execute(
+                """
+                INSERT INTO stations (provider, station_id, name, owner, network, active,
+                                      first_observation, last_observation, catchment_name,
+                                      catchment_number, catchment_area_km2, region, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (provider, station_id) DO UPDATE SET
+                    owner = COALESCE(excluded.owner, stations.owner),
+                    network = COALESCE(excluded.network, stations.network),
+                    active = COALESCE(excluded.active, stations.active),
+                    first_observation = COALESCE(excluded.first_observation,
+                                                 stations.first_observation),
+                    last_observation = COALESCE(excluded.last_observation,
+                                                stations.last_observation),
+                    catchment_name = COALESCE(excluded.catchment_name, stations.catchment_name),
+                    catchment_number = COALESCE(excluded.catchment_number,
+                                                stations.catchment_number),
+                    catchment_area_km2 = COALESCE(excluded.catchment_area_km2,
+                                                  stations.catchment_area_km2),
+                    region = COALESCE(excluded.region, stations.region),
+                    updated_at = excluded.updated_at
+                """,
+                [
+                    station.provider,
+                    station.station_id,
+                    station.name,
+                    station.owner,
+                    station.network,
+                    station.active,
+                    _naive_utc(station.first_observation),
+                    _naive_utc(station.last_observation),
+                    station.catchment_name,
+                    station.catchment_number,
+                    station.catchment_area_km2,
+                    station.region,
+                    _now(),
                 ],
             )
 

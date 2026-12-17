@@ -217,3 +217,51 @@ def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
         margin={"l": 220, "r": 20, "t": 20, "b": 40},
     )
     return figure
+
+
+def _station_hover(record: dict) -> str:
+    lines = [f"<b>{record['name']}</b>", f"ID {record['station_id']}"]
+    if record.get("elevation_m") is not None:
+        lines.append(f"Höhe {record['elevation_m']:.1f} m ü. M.")
+    if record.get("catchment_name"):
+        lines.append(f"Einzugsgebiet {record['catchment_name']}")
+    return "<br>".join(lines)
+
+
+def station_map_figure(records: Sequence[dict]) -> go.Figure:
+    """Map of stations that have coordinates (OpenStreetMap base layer, no token needed)."""
+    located = [
+        record
+        for record in records
+        if record.get("latitude") is not None and record.get("longitude") is not None
+    ]
+    if not located:
+        return empty_figure("Keine Stationskoordinaten – bitte synchronisieren.")
+    latitudes = [record["latitude"] for record in located]
+    longitudes = [record["longitude"] for record in located]
+    figure = go.Figure(
+        go.Scattermap(
+            lat=latitudes,
+            lon=longitudes,
+            mode="markers+text",
+            text=[record["name"] for record in located],
+            textposition="top right",
+            hovertext=[_station_hover(record) for record in located],
+            hoverinfo="text",
+            marker={"size": 14, "color": PALETTE[0]},
+        )
+    )
+    figure.update_layout(
+        map={
+            "style": "open-street-map",
+            "center": {
+                "lat": sum(latitudes) / len(latitudes),
+                "lon": sum(longitudes) / len(longitudes),
+            },
+            "zoom": 6,
+        },
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        height=380,
+        showlegend=False,
+    )
+    return figure

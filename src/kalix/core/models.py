@@ -103,6 +103,12 @@ class StationPeriod:
 
 @dataclass(frozen=True)
 class Station:
+    """Station metadata. Each field is optional; providers fill what they offer.
+
+    Position fields come from the data files, the ``owner`` … ``region`` fields from
+    the provider's station description endpoint.
+    """
+
     provider: str
     station_id: str
     name: str
@@ -111,6 +117,16 @@ class Station:
     elevation_m: float | None = None
     periods: tuple[StationPeriod, ...] = ()
     raw: dict = field(default_factory=dict, compare=False)
+    measuring_height_m: float | None = None  # sensor height above ground
+    owner: str | None = None
+    network: str | None = None  # e.g. "CORE" or "ADDITIONAL"
+    active: bool | None = None
+    first_observation: datetime | None = None
+    last_observation: datetime | None = None
+    catchment_name: str | None = None
+    catchment_number: int | None = None
+    catchment_area_km2: float | None = None
+    region: int | None = None
 
 
 # Columns every provider's parsed observations must have (in this order).

@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import daily_rows, hydro_csv, metobs_csv
+from conftest import daily_rows, fixture_bytes, hydro_csv, metobs_csv
 
 from kalix.app import create_app, data_page, snow_page, viewer
 from kalix.app.figures import SeriesView, coverage_figure, snow_figure, timeseries_figure
@@ -40,6 +40,8 @@ def served(routes):
     routes["1/station/1456/period/corrected-archive/data.csv"] = hydro_csv(
         "1456", daily_rows(START, [20.0] * n, "G")
     )
+    routes["2/station/178970.json"] = fixture_bytes("station_metobs_tarfala_temperature.json")
+    routes["1/station/1456.json"] = fixture_bytes("station_hydroobs_kaalasjarvi.json")
     return routes
 
 
@@ -169,3 +171,37 @@ def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys)
     ]
     assert main([*root, "export", str(project / "x.txt")]) == 2
     assert main([*root, "sync", "--series", "unknown"]) == 1
+
+
+def test_station_table_and_map_after_sync(synced):
+    records = data_page.station_records(synced)
+    assert len(records) == 3  # one per configured station, not per series
+    by_id = {record["station_id"]: record for record in records}
+    tarfala = by_id["178970"]
+    assert tarfala["elevation_m"] == pytest.approx(1143.653)
+    assert tarfala["measuring_height_m"] == pytest.approx(2.0)
+    assert tarfala["owner"] == "SMHI" and tarfala["network"] == "CORE"
+    kaalas = by_id["1456"]
+    assert kaalas["catchment_name"] == "KALIXÄLVEN"
+    assert kaalas["catchment_area_km2"] == pytest.approx(1472.5)
+    assert kaalas["parameters"] == "Abfluss (Tagesmittel)"
+    assert by_id["179960"]["parameters"] == (
+        "Lufttemperatur (Tagesmittel), Niederschlag (Tagessumme)"
+    )
+
+    rows = data_page.station_rows(records)
+    kaalas_row = next(row for row in rows if row["ID"] == "1456")
+    assert kaalas_row["Breite"] == "67.7445" and kaalas_row["Aktiv"] == "Ja"
+    assert kaalas_row["Einzugsgebiet"] == "KALIXÄLVEN" and kaalas_row["Fläche (km²)"] == "1472.5"
+
+    table, figure = data_page.refresh_stations(synced)
+    tbody = table.children.children[1]  # Table → [Thead, Tbody]
+    assert len(tbody.children) == 3
+    assert figure.data[0].type == "scattermap" and len(figure.data[0].lat) == 3
+
+
+def test_station_map_without_coordinates_shows_hint():
+    from kalix.app.figures import station_map_figure
+
+    figure = station_map_figure([{"name": "X", "station_id": "1", "latitude": None}])
+    assert figure.layout.annotations[0].text.startswith("Keine Stationskoordinaten")

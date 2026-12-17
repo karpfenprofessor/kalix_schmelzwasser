@@ -1,5 +1,6 @@
 import httpx
 import pytest
+from conftest import fixture_bytes
 
 from kalix.core.models import SeriesSpec
 from kalix.providers import FetchMode, ProviderError, SeriesNotFoundError, create_provider
@@ -89,3 +90,15 @@ def test_list_stations_parses_station_index(smhi, routes):
     )
     stations = smhi.list_stations("air_temperature_daily_mean")
     assert stations[0].station_id == "178970" and stations[0].name == "Tarfala A"
+
+
+def test_fetch_station_returns_description(smhi, routes):
+    routes["2/station/178970.json"] = fixture_bytes("station_metobs_tarfala_temperature.json")
+    station = smhi.fetch_station(TARFALA)
+    assert station.owner == "SMHI" and station.network == "CORE"
+    assert "parameter/2/station/178970.json" in routes.calls[-1]
+
+
+def test_fetch_station_missing_raises_not_found(smhi, routes):
+    with pytest.raises(SeriesNotFoundError):
+        smhi.fetch_station(KAALAS)

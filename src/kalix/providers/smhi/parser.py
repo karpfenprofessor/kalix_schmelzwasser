@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -21,6 +22,7 @@ DAILY_LABEL = "Representativt dygn"
 QUALITY = "Kvalitet"
 UTC_FROM = "Från Datum Tid (UTC)"
 UTC_TO = "Till Datum Tid (UTC)"
+_EPOCH = datetime(1970, 1, 1)
 
 
 class SmhiFormatError(ProviderError):
@@ -201,6 +203,45 @@ def station_from_preamble(parsed: SmhiCsv, provider: str) -> Station | None:
         latitude=latest.latitude if latest else _float(row.get("Stationens latitud")),
         longitude=latest.longitude if latest else _float(row.get("Stationens longitud")),
         elevation_m=latest.elevation_m if latest else None,
+        measuring_height_m=_float(row.get("Mäthöjd (meter över marken)")),
         periods=periods,
         raw={"preamble": parsed.preamble},
+    )
+
+
+def _epoch_ms(value) -> datetime | None:
+    """SMHI station JSON times are epoch milliseconds (UTC); returned naive."""
+    if value is None:
+        return None
+    try:
+        # Plain arithmetic: datetime.fromtimestamp fails on negative values on Windows.
+        return _EPOCH + timedelta(milliseconds=float(value))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def station_details_from_api(payload: dict, provider: str, api: str) -> Station:
+    """Map SMHI's station description JSON to a Station with detail fields only.
+
+    ``name`` and position are left to the data-file parser; this result is meant
+    for ``TimeSeriesStore.update_station_details``. Hydro-only catchment fields are
+    None for metobs stations.
+    """
+    if not isinstance(payload, dict) or not payload.get("key"):
+        raise ProviderError("Unexpected SMHI station description format.")
+    station_id = str(payload["key"])
+    catchment = payload if api == "hydroobs" else {}
+    return Station(
+        provider=provider,
+        station_id=station_id,
+        name="",
+        owner=payload.get("owner"),
+        network=payload.get("measuringStations"),
+        active=payload.get("active"),
+        first_observation=_epoch_ms(payload.get("from")),
+        last_observation=_epoch_ms(payload.get("to")),
+        catchment_name=catchment.get("catchmentName"),
+        catchment_number=catchment.get("catchmentNumber"),
+        catchment_area_km2=catchment.get("catchmentSize"),
+        region=catchment.get("region"),
     )

@@ -57,6 +57,11 @@ class ParsedBatch:
 
 @runtime_checkable
 class DataProvider(Protocol):
+    """Required methods below. Providers may also offer ``fetch_station(spec) -> Station``
+    (station description: owner, network, catchment); sync calls it when present and
+    treats a failure as a note, not as a failed series.
+    """
+
     name: str
 
     def describe_series(self, spec: SeriesSpec) -> SeriesMeta:

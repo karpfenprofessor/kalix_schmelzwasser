@@ -139,3 +139,67 @@ def test_read_frame_with_explicit_bounds_and_no_data(store):
     frame = store.read_frame([SPEC], "2021-01-01", "2021-01-03")
     assert len(frame) == 3 and frame["temp_c_missing"].all()
     assert store.read_frame([SPEC]).empty
+
+
+def test_station_details_and_data_file_fields_do_not_overwrite_each_other(store):
+    store.register_series(SPEC, META)
+    store.apply_batch(
+        SPEC.series_id,
+        info(),
+        observations("2020-01-01", [1.0]),
+        Station("test", "1", "Alpha", latitude=67.9, elevation_m=1143.0, measuring_height_m=2.0),
+    )
+    store.update_station_details(
+        Station(
+            "test",
+            "1",
+            "",
+            owner="SMHI",
+            network="CORE",
+            active=True,
+            first_observation=datetime(1995, 11, 1, 3, tzinfo=UTC),
+        )
+    )
+    # A later sparse description response must not erase stored details.
+    store.update_station_details(Station("test", "1", "", owner=None, active=False))
+    # A later data-file parse must not erase description fields.
+    store.apply_batch(
+        SPEC.series_id,
+        info(sha="def"),
+        observations("2020-01-02", [2.0]),
+        Station("test", "1", "Alpha", latitude=67.9, elevation_m=1143.0, measuring_height_m=2.0),
+    )
+    row = store.stations().iloc[0]
+    assert row["name"] == "Alpha" and row["latitude"] == pytest.approx(67.9)
+    assert row["measuring_height_m"] == pytest.approx(2.0)
+    assert row["owner"] == "SMHI" and row["network"] == "CORE"
+    assert bool(row["active"]) is False
+    assert pd.Timestamp(row["first_observation"]) == pd.Timestamp("1995-11-01 03:00")
+
+
+def test_version_one_database_is_migrated_in_place(tmp_path):
+    import duckdb
+
+    path = tmp_path / "old.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    con.execute("INSERT INTO schema_version VALUES (1)")
+    con.execute(
+        """CREATE TABLE stations (provider VARCHAR NOT NULL, station_id VARCHAR NOT NULL,
+           name VARCHAR NOT NULL, latitude DOUBLE, longitude DOUBLE, elevation_m DOUBLE,
+           raw_metadata JSON, updated_at TIMESTAMP NOT NULL, PRIMARY KEY (provider, station_id))"""
+    )
+    con.execute(
+        "INSERT INTO stations VALUES ('test', '1', 'Alpha', 67.9, 18.6, 1143.0, NULL, now())"
+    )
+    con.close()
+
+    with TimeSeriesStore(path) as store:
+        row = store.stations().iloc[0]
+        assert row["name"] == "Alpha" and row["elevation_m"] == pytest.approx(1143.0)
+        assert row["owner"] is None or pd.isna(row["owner"])
+        store.update_station_details(Station("test", "1", "", owner="SMHI"))
+        assert store.stations().iloc[0]["owner"] == "SMHI"
+    with TimeSeriesStore(path) as store:  # reopening is a no-op
+        assert store.stations().iloc[0]["owner"] == "SMHI"
+        assert store._con.execute("SELECT version FROM schema_version").fetchone()[0] == 2
