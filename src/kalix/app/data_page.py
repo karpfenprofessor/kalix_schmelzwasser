@@ -38,11 +38,19 @@ def _optional(value):
     return None if value is None or pd.isna(value) else value
 
 
+def _station_category(categories: set[str]) -> str:
+    """ "weather", "river", or "mixed" when a station measures both kinds."""
+    return categories.pop() if len(categories) == 1 else "mixed"
+
+
 def station_records(context: AppContext) -> list[dict]:
     """One record per configured station, with raw values for the table and the map."""
     parameters: dict[tuple[str, str], list[str]] = {}
+    categories: dict[tuple[str, str], set[str]] = {}
     for spec in context.catalog.series:
-        parameters.setdefault((spec.provider, spec.station_id), []).append(spec.info.label)
+        key = (spec.provider, spec.station_id)
+        parameters.setdefault(key, []).append(spec.info.label)
+        categories.setdefault(key, set()).add(spec.info.category)
     stored = {
         (row["provider"], row["station_id"]): row
         for row in context.store.stations().to_dict("records")
@@ -66,6 +74,7 @@ def station_records(context: AppContext) -> list[dict]:
                 "catchment_name": _text(row.get("catchment_name")),
                 "catchment_area_km2": _optional(row.get("catchment_area_km2")),
                 "parameters": ", ".join(labels),
+                "category": _station_category(categories[key]),
             }
         )
     return records

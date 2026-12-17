@@ -67,18 +67,13 @@ def test_app_builds_layout_with_three_tabs(context):
 
 def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
     ids = [spec.series_id for spec in context.catalog.series]
-    empty = viewer.update_viewer(context, ids, START, END, "D", [])
+    empty = viewer.update_viewer(context, ids, START, END)
     assert "Keine Daten" in empty.layout.annotations[0].text
     data_page.run_sync(context, archive=False)
-    figure = viewer.update_viewer(context, ids, START, END, "D", ["mark"])
+    figure = viewer.update_viewer(context, ids, START, END)
     names = [trace.name for trace in figure.data]
     assert "Tarfala A – Temperatur" in names
-    assert any("(O/Y)" in name for name in names)  # flagged markers for non-G values
-    monthly = viewer.update_viewer(context, ids, START, END, "M", [])
-    assert len(monthly.data[0].x) == 16
-    assert (
-        "Bitte" in viewer.update_viewer(context, [], START, END, "D", []).layout.annotations[0].text
-    )
+    assert "Bitte" in viewer.update_viewer(context, [], START, END).layout.annotations[0].text
 
 
 def test_snow_model_runs_with_defaults_and_reports_gaps(synced):
@@ -197,7 +192,13 @@ def test_station_table_and_map_after_sync(synced):
     table, figure = data_page.refresh_stations(synced)
     tbody = table.children.children[1]  # Table → [Thead, Tbody]
     assert len(tbody.children) == 3
-    assert figure.data[0].type == "scattermap" and len(figure.data[0].lat) == 3
+    assert {trace.type for trace in figure.data} == {"scattermap"}
+    assert sorted(trace.name for trace in figure.data) == ["Abflussstation", "Wetterstation"]
+    colors = {trace.name: trace.marker.color for trace in figure.data}
+    assert colors["Abflussstation"] != colors["Wetterstation"]
+    assert sum(len(trace.lat) for trace in figure.data) == 3
+    river = next(trace for trace in figure.data if trace.name == "Abflussstation")
+    assert "Abflussstation" in river.hovertext[0] and "Abfluss (Tagesmittel)" in river.hovertext[0]
 
 
 def test_station_map_without_coordinates_shows_hint():
@@ -205,3 +206,51 @@ def test_station_map_without_coordinates_shows_hint():
 
     figure = station_map_figure([{"name": "X", "station_id": "1", "latitude": None}])
     assert figure.layout.annotations[0].text.startswith("Keine Stationskoordinaten")
+
+
+def test_winter_presets_start_with_the_current_winter():
+    from datetime import date
+
+    from kalix.app.viewer import winter_presets
+
+    presets = winter_presets(date(2026, 12, 17))
+    assert [preset.label for preset in presets] == [
+        "Winter 2026/27 (laufend)",
+        "Winter 2025/26",
+        "Winter 2024/25",
+        "Winter 2023/24",
+        "Winter 2022/23",
+        "Winter 2021/22",
+    ]
+    assert (presets[0].start, presets[0].end) == ("2026-10-01", "2027-07-31")
+    assert (presets[-1].start, presets[-1].end) == ("2021-10-01", "2022-07-31")
+
+
+def test_winter_presets_before_august_use_the_winter_still_running():
+    from datetime import date
+
+    from kalix.app.viewer import winter_presets
+
+    presets = winter_presets(date(2026, 3, 15))
+    assert presets[0].label == "Winter 2025/26 (laufend)"
+    assert presets[1].label == "Winter 2024/25"
+
+
+def test_winter_presets_in_summer_show_the_upcoming_winter_unlabeled():
+    from datetime import date
+
+    from kalix.app.viewer import winter_presets
+
+    presets = winter_presets(date(2026, 8, 15))
+    assert presets[0].label == "Winter 2026/27"
+    assert presets[1].label == "Winter 2025/26"
+
+
+def test_winter_preset_callback_sets_date_range(context):
+    from kalix.app.viewer import winter_presets
+
+    app = create_app(context)
+    callback = app.callback_map
+    assert any("viewer-period.start_date" in key for key in callback)
+    preset = winter_presets()[1]
+    assert preset.start.endswith("-10-01") and preset.end.endswith("-07-31")

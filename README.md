@@ -30,16 +30,16 @@ DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet d
 
 ## Oberfläche
 
-- **Chart Viewer** – Serien, Zeitraum und Auflösung (Tag/Woche/Monat/Jahr) wählen.
+- **Chart Viewer** – Serien und Zeitraum wählen, dazu Winter-Voreinstellungen (jeweils
+  1. Oktober bis 31. Juli des Folgejahres: der laufende bzw. kommende Winter und die fünf davor).
   Pro Einheit ein Diagramm; Lücken bleiben als Unterbrechung sichtbar; der
-  Originalqualitätscode steht im Tooltip, nicht geprüfte Werte (`Y`, `O`) lassen sich
-  markieren. Aggregate entstehen nur aus vollständigen Perioden.
+  Originalqualitätscode steht im Tooltip.
 - **SWE-Modell** – Warm-up, Anzeigezeitraum, Zonengewichte, Gradtagfaktor,
   Phasenschwellen und Szenarioraster einstellen. Ergebnis: zentraler Verlauf,
   Szenario-Spannweite, Zonen-SWE und Abfluss; Download als CSV und JSON (Metadaten).
 - **Daten & Sync** – Stationen (Koordinaten, Höhe, Messhöhe, Betreiber, Stationsnetz,
   Aktivstatus, Beobachtungszeitraum, Einzugsgebiet) als Tabelle und Karte (OpenStreetMap,
-  benötigt Internet), Serien mit Abdeckung und Lücken, jährliche Vollständigkeit,
+  benötigt Internet; Farbe je Kategorie: Wetter, Abfluss, gemischt), Serien mit Abdeckung und Lücken, jährliche Vollständigkeit,
   Abruf-Historie, Sync-Button.
 
 ## Architektur

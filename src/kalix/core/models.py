@@ -27,14 +27,19 @@ class ParameterInfo:
     label: str
     unit: str
     aggregation: str  # how daily values combine over longer periods: "mean" or "sum"
+    category: str  # "weather" or "river"; used to group stations on the map
 
 
 PARAMETERS: dict[str, ParameterInfo] = {
     info.name: info
     for info in (
-        ParameterInfo("air_temperature_daily_mean", "Lufttemperatur (Tagesmittel)", "°C", "mean"),
-        ParameterInfo("precipitation_daily_sum", "Niederschlag (Tagessumme)", "mm", "sum"),
-        ParameterInfo("discharge_daily_mean", "Abfluss (Tagesmittel)", "m³/s", "mean"),
+        ParameterInfo(
+            "air_temperature_daily_mean", "Lufttemperatur (Tagesmittel)", "°C", "mean", "weather"
+        ),
+        ParameterInfo(
+            "precipitation_daily_sum", "Niederschlag (Tagessumme)", "mm", "sum", "weather"
+        ),
+        ParameterInfo("discharge_daily_mean", "Abfluss (Tagesmittel)", "m³/s", "mean", "river"),
     )
 }
 

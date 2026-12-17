@@ -37,13 +37,12 @@ def timeseries_figure(
     frame: pd.DataFrame,
     series: Sequence[SeriesView],
     *,
-    mark_quality: set[str] | None = None,
     title: str | None = None,
 ) -> go.Figure:
     """One subplot per unit with a shared time axis; missing days break the lines.
 
     If ``frame`` has ``<alias>_quality`` columns, the original quality code is shown
-    on hover; ``mark_quality`` adds markers on days whose code is in that set.
+    on hover.
     """
     if frame.empty or not series:
         return empty_figure("Keine Daten für die Auswahl.")
@@ -83,22 +82,6 @@ def timeseries_figure(
             row=row,
             col=1,
         )
-        if mark_quality and has_quality:
-            flagged = frame[quality_column].isin(mark_quality) & values.notna()
-            if flagged.any():
-                figure.add_trace(
-                    go.Scattergl(
-                        x=frame.index[flagged],
-                        y=values[flagged],
-                        mode="markers",
-                        name=f"{view.label} ({'/'.join(sorted(mark_quality))})",
-                        marker={"color": color, "size": 5, "symbol": "x"},
-                        hoverinfo="skip",
-                        legendgroup=view.alias,
-                    ),
-                    row=row,
-                    col=1,
-                )
     figure.update_layout(
         template="plotly_white",
         height=max(380, 260 * len(units)),
@@ -219,8 +202,19 @@ def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
     return figure
 
 
+STATION_CATEGORIES = {
+    # category: (legend label, marker color)
+    "weather": ("Wetterstation", PALETTE[0]),
+    "river": ("Abflussstation", DISCHARGE_COLOR),
+    "mixed": ("Wetter- und Abflussstation", PALETTE[3]),
+}
+
+
 def _station_hover(record: dict) -> str:
-    lines = [f"<b>{record['name']}</b>", f"ID {record['station_id']}"]
+    label = STATION_CATEGORIES.get(record.get("category", ""), ("Station", ""))[0]
+    lines = [f"<b>{record['name']}</b>", label, f"ID {record['station_id']}"]
+    if record.get("parameters"):
+        lines.append(f"Daten: {record['parameters']}")
     if record.get("elevation_m") is not None:
         lines.append(f"Höhe {record['elevation_m']:.1f} m ü. M.")
     if record.get("catchment_name"):
@@ -229,7 +223,7 @@ def _station_hover(record: dict) -> str:
 
 
 def station_map_figure(records: Sequence[dict]) -> go.Figure:
-    """Map of stations that have coordinates (OpenStreetMap base layer, no token needed)."""
+    """Map of stations with coordinates, one colored legend group per station category."""
     located = [
         record
         for record in records
@@ -239,18 +233,24 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
         return empty_figure("Keine Stationskoordinaten – bitte synchronisieren.")
     latitudes = [record["latitude"] for record in located]
     longitudes = [record["longitude"] for record in located]
-    figure = go.Figure(
-        go.Scattermap(
-            lat=latitudes,
-            lon=longitudes,
-            mode="markers+text",
-            text=[record["name"] for record in located],
-            textposition="top right",
-            hovertext=[_station_hover(record) for record in located],
-            hoverinfo="text",
-            marker={"size": 14, "color": PALETTE[0]},
+    figure = go.Figure()
+    for category, (label, color) in STATION_CATEGORIES.items():
+        group = [record for record in located if record.get("category") == category]
+        if not group:
+            continue
+        figure.add_trace(
+            go.Scattermap(
+                name=label,
+                lat=[record["latitude"] for record in group],
+                lon=[record["longitude"] for record in group],
+                mode="markers+text",
+                text=[record["name"] for record in group],
+                textposition="top right",
+                hovertext=[_station_hover(record) for record in group],
+                hoverinfo="text",
+                marker={"size": 14, "color": color},
+            )
         )
-    )
     figure.update_layout(
         map={
             "style": "open-street-map",
@@ -262,6 +262,7 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
         },
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         height=380,
-        showlegend=False,
+        showlegend=True,
+        legend={"orientation": "h", "y": 1.02, "x": 0},
     )
     return figure
