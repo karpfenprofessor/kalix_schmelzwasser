@@ -5,17 +5,18 @@ They combine store reads with pure analysis functions so UI callbacks stay thin.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 import pandas as pd
 
-from kalix.analysis.coverage import completeness, gap_windows, summarize
+from kalix.analysis.coverage import Gap, completeness, gap_window, gap_windows, summarize
 from kalix.analysis.forcing import ForcingGapError, build_forcing, latest_complete_start
 from kalix.analysis.preparation import (
     INTERPOLATED,
     MISSING,
     OBSERVED,
     REGRESSION,
+    OffsetFit,
     PreparationSettings,
     gap_outcomes,
     prepare_temperature,
@@ -40,7 +41,7 @@ class PreparationReport:
     holdout_rmse: float | None
     holdout_bias: float | None
     holdout_pairs: int
-    fits: pd.DataFrame
+    fit: OffsetFit
 
     def summary(self) -> str:
         error = (
@@ -50,7 +51,8 @@ class PreparationReport:
         )
         return (
             f"{self.alias} (Donor {self.donor_alias}): {self.observed_days} beobachtet, "
-            f"{self.interpolated_days} interpoliert, {self.regression_days} regressiert, "
+            f"{self.interpolated_days} interpoliert, "
+            f"{self.regression_days} aus Donor modelliert, "
             f"{self.missing_days} offen{error}"
         )
 
@@ -62,7 +64,6 @@ def preparation_settings(context: AppContext) -> PreparationSettings | None:
     return PreparationSettings(
         max_interp_days=config.max_interp_days,
         min_overlap_days=config.min_overlap_days,
-        min_r2=config.min_r2,
     )
 
 
@@ -146,12 +147,12 @@ def prepare_all(
             "holdout_bias": holdout.bias,
             "holdout_rmse": holdout.rmse,
         }
-        fits = pd.DataFrame([asdict(fit) for fit in result.fits])
+        fit = pd.DataFrame([result.fit.as_dict()])
         context.store.write_preparation(
             target.series_id,
             donor.series_id,
             result.frame.rename_axis("label_date").reset_index(),
-            fits,
+            fit,
             summary,
         )
         reports.append(
@@ -165,7 +166,7 @@ def prepare_all(
                 holdout_rmse=holdout.rmse,
                 holdout_bias=holdout.bias,
                 holdout_pairs=holdout.pairs,
-                fits=fits,
+                fit=result.fit,
             )
         )
     if window is not None and reports:
@@ -335,6 +336,17 @@ def gap_detail_frame(
     ``prepared`` uses the prepared values inside the stored window (filled days carry
     ``<alias>_source``); otherwise the raw stored values over their full span.
     """
+    frame, aliases = _gap_frame(context, alias, prepared=prepared)
+    if frame.empty:
+        return pd.DataFrame(), [], aliases
+    bounds = (frame.index.min(), frame.index.max())
+    windows = gap_windows({alias: frame[alias]}, year, bounds=bounds)
+    return frame, windows, aliases
+
+
+def _gap_frame(
+    context: AppContext, alias: str, *, prepared: bool
+) -> tuple[pd.DataFrame, list[str]]:
     config = context.catalog.preparation
     aliases = list(config.aliases) if config is not None else []
     if alias not in aliases:
@@ -343,17 +355,36 @@ def gap_detail_frame(
     if prepared:
         window = context.store.read_window()
         if window is None:
-            return pd.DataFrame(), [], aliases
+            return pd.DataFrame(), aliases
         frame = forcing_frame(
             context, specs, f"{window[0]:%Y-%m-%d}", f"{window[1]:%Y-%m-%d}", use_prepared=True
         )
     else:
         frame = context.store.read_frame(specs)
+    return frame, aliases
+
+
+def gap_at_day(
+    context: AppContext, alias: str, day: pd.Timestamp
+) -> tuple[pd.DataFrame, tuple[pd.Timestamp, pd.Timestamp], list[str], Gap, str] | None:
+    """Raw gap of ``alias`` containing ``day``: (frame, window, aliases, gap, outcome).
+
+    A gap is a run of days that were not observed. ``None`` if ``day`` is observed or
+    outside the prepared span. The frame holds prepared values (``<alias>_source`` marks
+    filled days) so the chart shows how the gap was closed.
+    """
+    source = preparation_source(context, alias)
+    if day not in source.index or source.loc[day] == OBSERVED:
+        return None
+    outcomes = gap_outcomes(source)
+    row = outcomes.loc[(outcomes["start"] <= day) & (outcomes["end"] >= day)].iloc[0]
+    gap = Gap(alias, row["start"], row["end"])
+    outcome = row["outcome"]
+    frame, aliases = _gap_frame(context, alias, prepared=True)
     if frame.empty:
-        return pd.DataFrame(), [], aliases
-    bounds = (frame.index.min(), frame.index.max())
-    windows = gap_windows({alias: frame[alias]}, year, bounds=bounds)
-    return frame, windows, aliases
+        return None
+    window = gap_window(gap, bounds=(frame.index.min(), frame.index.max()))
+    return frame, window, aliases, gap, outcome
 
 
 @dataclass
@@ -427,7 +458,7 @@ def _forcing_provenance(
             label = context.catalog.by_alias(zone.temperature).display_label
             notices.append(
                 f"{label}: {counts[INTERPOLATED]} Tage interpoliert, "
-                f"{counts[REGRESSION]} Tage regressiert (Warm-up bis Ende)."
+                f"{counts[REGRESSION]} Tage aus Donor modelliert (Warm-up bis Ende)."
             )
     return {
         "temperature_source": "prepared" if sources else "observed",

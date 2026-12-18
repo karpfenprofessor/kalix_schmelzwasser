@@ -51,6 +51,26 @@ def completeness(frame: pd.DataFrame, columns: list[str], freq: str = "YS") -> p
     return counts.div(days, axis=0)
 
 
+def gap_window(
+    gap: Gap,
+    *,
+    bounds: tuple[pd.Timestamp, pd.Timestamp],
+    min_days: int = 31,
+    pad: int = 7,
+) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Display window of one gap: ``pad`` days each side, at least ``min_days``, within bounds."""
+    start, end = gap.start - pd.Timedelta(days=pad), gap.end + pd.Timedelta(days=pad)
+    missing = min_days - ((end - start).days + 1)
+    if missing > 0:
+        start -= pd.Timedelta(days=missing // 2)
+        end += pd.Timedelta(days=missing - missing // 2)
+    if start < bounds[0]:
+        end, start = end + (bounds[0] - start), bounds[0]
+    if end > bounds[1]:
+        start, end = start - (end - bounds[1]), bounds[1]
+    return max(start, bounds[0]), end
+
+
 def gap_windows(
     series_by_alias: dict[str, pd.Series],
     year: int,
@@ -83,16 +103,7 @@ def gap_windows(
 
     windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
     for gap in sorted(gaps, key=lambda g: g.start):
-        start, end = gap.start - pd.Timedelta(days=pad), gap.end + pd.Timedelta(days=pad)
-        missing = min_days - ((end - start).days + 1)
-        if missing > 0:
-            start -= pd.Timedelta(days=missing // 2)
-            end += pd.Timedelta(days=missing - missing // 2)
-        if start < bounds[0]:
-            end, start = end + (bounds[0] - start), bounds[0]
-        if end > bounds[1]:
-            start, end = start - (end - bounds[1]), bounds[1]
-        start = max(start, bounds[0])
+        start, end = gap_window(gap, min_days=min_days, pad=pad, bounds=bounds)
         if windows and start <= windows[-1][1]:
             windows[-1] = (windows[-1][0], max(windows[-1][1], end))
         else:

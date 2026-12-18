@@ -311,7 +311,7 @@ def _delete_days(context, alias: str, start: str, end: str) -> None:
 
 
 def _relax_overlap(context, days: int = 20) -> None:
-    """The synthetic fixture spans two years, so monthly overlaps only just reach 60 days."""
+    """The synthetic fixture spans two years, so the offset model needs a lower overlap."""
     preparation = replace(context.catalog.preparation, min_overlap_days=days)
     context.config = replace(
         context.config, catalog=replace(context.catalog, preparation=preparation)
@@ -381,11 +381,13 @@ def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     assert "Aufbereitet" in run_preparation(synced, "2024-01-01", "2025-12-31")
     raw, prepared, summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
     assert len(raw.data) == 1 and len(prepared.data) == 1
-    assert {trace.name for trace in figure.data} >= {"beobachtet", "regressiert"}
+    assert {trace.name for trace in figure.data} >= {"beobachtet", "Donor-Modell"}
     assert not figure.layout.title.text
     assert "Nikkaluokta" in str(summary)
     assert "Interpolation bis" in settings_text(synced.catalog.preparation)
-    assert len(prep_page.fit_rows(synced, NIKKALUOKTA)) == 12
+    model = prep_page.model_rows(synced, NIKKALUOKTA)
+    assert len(model) == 1 and model[0]["Status"] == "angepasst"
+    assert len(fits) == 2  # model table and offset curve
     assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Ergebnis"] == "vollständig gefüllt"
     app = create_app(synced)
     assert len(app.layout.children[1].children) == 4
@@ -507,7 +509,7 @@ def test_gap_popup_shows_both_temperature_stations_raw_and_prepared(synced):
         start, end = figure.layout.xaxis.range
         assert (pd.Timestamp(end) - pd.Timestamp(start)).days >= 30
     # The prepared view marks the filled days.
-    assert {trace.name for trace in figure.data} & {"interpoliert", "regressiert"}
+    assert {trace.name for trace in figure.data} & {"interpoliert", "Donor-Modell"}
 
 
 def test_gap_popup_ignores_complete_or_unknown_cells(synced):
@@ -531,3 +533,43 @@ def test_gap_figure_without_data_is_empty():
     window = (pd.Timestamp("2024-01-01"), pd.Timestamp("2024-02-01"))
     figure = gap_figure(pd.DataFrame({"a": []}), window, [SeriesView("a", "A", "°C")], "a")
     assert not figure.data
+
+
+def _day_click(day: str) -> dict:
+    """Click on the "Verlauf je Tag" heatmap: x = day on a leap-year axis, y = year."""
+    stamp = pd.Timestamp(day)
+    return {
+        "points": [{"x": pd.Timestamp(2000, stamp.month, stamp.day).day_of_year, "y": stamp.year}]
+    }
+
+
+def test_day_heatmap_click_opens_gap_popup(synced):
+    _relax_overlap(synced)
+    for alias in (NIKKALUOKTA, TARFALA):
+        _delete_days(synced, alias, "2024-07-10", "2024-07-19")
+    _delete_days(synced, NIKKALUOKTA, "2024-07-03", "2024-07-04")
+    prepare_all(synced, "2024-01-01", "2025-06-30")
+    labels = {synced.catalog.by_alias(a).display_label for a in (NIKKALUOKTA, TARFALA)}
+    source = preparation_source(synced, NIKKALUOKTA)
+    for day in ("2024-07-03", "2024-07-12"):  # filled by the model / still open
+        assert source.loc[day] != "observed"
+        visible, title, children = prep_page.show_day_gap_detail(
+            synced, _day_click(day), NIKKALUOKTA
+        )
+        assert visible and "Lücke" in title
+        figure = children[0].figure
+        assert labels <= {trace.name for trace in figure.data}
+        # One shaded interval (drawn once per subplot): exactly the clicked gap.
+        assert len({(s.x0, s.x1) for s in figure.layout.shapes}) == 1
+    # An observed day opens nothing.
+    assert prep_page.show_day_gap_detail(synced, _day_click("2024-09-01"), NIKKALUOKTA)[0] is False
+    assert prep_page.show_day_gap_detail(synced, None, NIKKALUOKTA)[0] is False
+
+
+def test_heatmap_day_maps_leap_axis_to_calendar_day():
+    # Day 61 on the leap-year axis is 1 March in 2023 and 1 March in 2024, but 29 Feb has no
+    # cell in a non-leap year.
+    assert prep_page.heatmap_day({"points": [{"x": 61, "y": 2023}]}) == pd.Timestamp("2023-03-01")
+    assert prep_page.heatmap_day({"points": [{"x": 60, "y": 2024}]}) == pd.Timestamp("2024-02-29")
+    assert prep_page.heatmap_day({"points": [{"x": 60, "y": 2023}]}) is None
+    assert prep_page.heatmap_day({"points": []}) is None

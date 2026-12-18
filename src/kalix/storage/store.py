@@ -20,7 +20,7 @@ import pandas as pd
 
 from kalix.core.models import SeriesMeta, SeriesSpec, Station, validate_observations
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class StoreLockedError(RuntimeError):
@@ -529,7 +529,7 @@ class TimeSeriesStore:
             con.execute("BEGIN TRANSACTION")
             try:
                 con.execute("DELETE FROM prepared_observations WHERE series_id = ?", [series_id])
-                con.execute("DELETE FROM preparation_fits WHERE series_id = ?", [series_id])
+                con.execute("DELETE FROM preparation_models WHERE series_id = ?", [series_id])
                 con.execute("DELETE FROM preparation_summary WHERE series_id = ?", [series_id])
                 con.register("prepared_frame", rows)
                 con.execute(
@@ -545,9 +545,9 @@ class TimeSeriesStore:
                 con.register("fit_frame", fit_rows)
                 con.execute(
                     """
-                    INSERT INTO preparation_fits
-                    SELECT series_id, donor_series_id, month, pairs, slope, intercept, r2,
-                           residual_sd, accepted, reason
+                    INSERT INTO preparation_models
+                    SELECT series_id, donor_series_id, pairs, intercept, sin1, cos1, sin2, cos2,
+                           gamma, residual_sd, r2, fitted, reason
                     FROM fit_frame
                     """
                 )
@@ -614,8 +614,8 @@ class TimeSeriesStore:
             return None
         return pd.Timestamp(frame.at[0, "s"]), pd.Timestamp(frame.at[0, "e"])
 
-    def preparation_fits(self) -> pd.DataFrame:
-        return self._query("SELECT * FROM preparation_fits ORDER BY series_id, month")
+    def preparation_models(self) -> pd.DataFrame:
+        return self._query("SELECT * FROM preparation_models ORDER BY series_id")
 
     def preparation_summary(self) -> pd.DataFrame:
         return self._query("SELECT * FROM preparation_summary ORDER BY series_id")

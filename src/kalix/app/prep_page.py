@@ -1,17 +1,19 @@
-"""Data-preparation tab: how each temperature day was obtained, gaps, and the regression fits."""
+"""Data-preparation tab: how each temperature day was obtained, gaps, and the donor model."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
-from kalix.analysis.preparation import MONTH_NAMES
+from kalix.analysis.preparation import COEFFICIENT_NAMES, OffsetFit, offset_curve
 from kalix.app.data_page import html_table
 from kalix.app.figures import (
     SeriesView,
     coverage_figure,
     empty_figure,
     gap_figure,
+    offset_figure,
     preparation_figure,
 )
 from kalix.context import AppContext
@@ -19,6 +21,7 @@ from kalix.core.config import PreparationConfig
 from kalix.services import (
     coverage_tables,
     current_window,
+    gap_at_day,
     gap_detail_frame,
     preparation_gaps,
     preparation_source,
@@ -41,8 +44,8 @@ def _int(value) -> int:
 
 def settings_text(config: PreparationConfig) -> str:
     return (
-        f"Interpolation bis {config.max_interp_days} Tage · Regression je Monat: mindestens "
-        f"{config.min_overlap_days} gemeinsame Tage, R² ≥ {config.min_r2:g}"
+        f"Donor-Modell ab {config.min_overlap_days} gemeinsamen Tagen · "
+        f"Interpolation bis {config.max_interp_days} Tage, wenn beide Stationen fehlen"
     )
 
 
@@ -62,7 +65,7 @@ def summary_rows(context: AppContext) -> list[dict]:
                 "Donor": context.catalog.by_alias(donor_alias).display_label,
                 "Beobachtet": _int(row.get("observed_days")) if row else "–",
                 "Interpoliert": _int(row.get("interpolated_days")) if row else "–",
-                "Regressiert": _int(row.get("regression_days")) if row else "–",
+                "Modelliert": _int(row.get("regression_days")) if row else "–",
                 "Ohne Wert": _int(row.get("missing_days")) if row else "–",
                 "Holdout-Paare": _int(row.get("holdout_pairs")) if row else "–",
                 "Holdout-Bias (°C)": _number(row.get("holdout_bias"), 2) if row else "–",
@@ -82,7 +85,7 @@ def gap_rows(context: AppContext, alias: str) -> list[dict]:
             "Von": _date(row["start"]),
             "Bis": _date(row["end"]),
             "Tage": int(row["days"]),
-            "Regression": int(row["regression"]),
+            "Donor-Modell": int(row["regression"]),
             "Interpolation": int(row["interpolated"]),
             "Ohne Wert": int(row["unfilled"]),
             "Ergebnis": row["outcome"],
@@ -91,27 +94,61 @@ def gap_rows(context: AppContext, alias: str) -> list[dict]:
     ]
 
 
-def fit_rows(context: AppContext, alias: str) -> list[dict]:
+def stored_fit(context: AppContext, alias: str) -> dict | None:
+    """The stored offset model of a prepared series as a record, else None."""
     spec = context.catalog.by_alias(alias)
-    fits = context.store.preparation_fits()
-    fits = fits.loc[fits["series_id"] == spec.series_id]
+    models = context.store.preparation_models()
+    models = models.loc[models["series_id"] == spec.series_id]
+    return None if models.empty else models.iloc[0].to_dict()
+
+
+def model_rows(context: AppContext, alias: str) -> list[dict]:
+    record = stored_fit(context, alias)
+    if record is None:
+        return []
     donor = context.catalog.by_alias(context.catalog.preparation.donor_for(alias)).display_label
-    rows = []
-    for fit in fits.to_dict("records"):
-        status = "akzeptiert" if fit["accepted"] else f"abgelehnt: {fit['reason'] or ''}"
-        rows.append(
-            {
-                "Monat": MONTH_NAMES[int(fit["month"]) - 1],
-                "Donor": donor,
-                "Paare": int(fit["pairs"]),
-                "R²": _number(fit["r2"], 3),
-                "Steigung": _number(fit["slope"], 3),
-                "Achsenabschnitt (°C)": _number(fit["intercept"], 2),
-                "Restabw. (°C)": _number(fit["residual_sd"], 2),
-                "Status": status,
-            }
+    status = "angepasst" if record["fitted"] else f"nicht angepasst: {record['reason'] or ''}"
+    return [
+        {
+            "Donor": donor,
+            "Gemeinsame Tage": int(record["pairs"]),
+            "Grundoffset (°C)": _number(record["intercept"], 2),
+            "sin 1": _number(record["sin1"], 3),
+            "cos 1": _number(record["cos1"], 3),
+            "sin 2": _number(record["sin2"], 3),
+            "cos 2": _number(record["cos2"], 3),
+            "γ (je °C Donor)": _number(record["gamma"], 3),
+            "Restabw. (°C)": _number(record["residual_sd"], 2),
+            "R²": _number(record["r2"], 3),
+            "Status": status,
+        }
+    ]
+
+
+def model_section(context: AppContext, alias: str) -> list:
+    """Model table plus the learned offset curve over the day of the year."""
+    rows = model_rows(context, alias)
+    if not rows:
+        return []
+    children = [html_table(rows)]
+    record = stored_fit(context, alias)
+    if record["fitted"]:
+        fit = OffsetFit(
+            pairs=int(record["pairs"]),
+            coefficients=tuple(float(record[name]) for name in COEFFICIENT_NAMES),
+            residual_sd=record["residual_sd"],
+            r2=record["r2"],
         )
-    return rows
+        days = np.arange(1, 366)
+        label = context.catalog.by_alias(alias).display_label
+        children.append(
+            dcc.Graph(
+                figure=offset_figure(
+                    days, offset_curve(fit, days), title=f"Höhenoffset {label} − Donor"
+                )
+            )
+        )
+    return children
 
 
 def run_preparation(context: AppContext, start: str | None = None, end: str | None = None) -> str:
@@ -194,6 +231,47 @@ def show_gap_detail(context: AppContext, click_data: dict | None, *, prepared: b
     return True, title, children
 
 
+def heatmap_day(click_data: dict | None) -> pd.Timestamp | None:
+    """Calendar day of a clicked "Verlauf je Tag" cell (x = day on a leap-year axis, y = year)."""
+    points = (click_data or {}).get("points") or []
+    if not points:
+        return None
+    try:
+        year, doy = int(points[0]["y"]), int(points[0]["x"])
+        leap_day = pd.Timestamp(2000, 1, 1) + pd.Timedelta(days=doy - 1)
+        return pd.Timestamp(year, leap_day.month, leap_day.day)
+    except (KeyError, TypeError, ValueError):  # missing fields, or 29 Feb in a non-leap year
+        return None
+
+
+def show_day_gap_detail(context: AppContext, click_data: dict | None, alias: str | None):
+    """Popup content for a clicked day cell: (visible, title, children).
+
+    Opens for any day that was not observed; the chart shows the whole raw gap around it
+    with the filled days marked.
+    """
+    day = heatmap_day(click_data)
+    found = None if day is None or alias is None else gap_at_day(context, alias, day)
+    if found is None:
+        return False, "", []
+    frame, window, aliases, gap, outcome = found
+    views = [
+        SeriesView(spec.alias, spec.display_label, spec.info.unit)
+        for spec in (context.catalog.by_alias(name) for name in aliases)
+    ]
+    label = context.catalog.by_alias(alias).display_label
+    title = f"{label} · Lücke {gap.describe()} ({outcome})"
+    figure = gap_figure(
+        frame,
+        window,
+        views,
+        alias,
+        title=f"{window[0]:%Y-%m-%d} – {window[1]:%Y-%m-%d}",
+        shade=[gap],
+    )
+    return True, title, [dcc.Graph(figure=figure)]
+
+
 def window_dates(context: AppContext) -> tuple[str | None, str | None]:
     """Stored window, else the common overlap, as ISO dates for the picker."""
     window = current_window(context)
@@ -219,7 +297,7 @@ def update_prep(context: AppContext, alias: str | None):
     figure = preparation_figure(source)
     gaps = html_table(gap_rows(context, alias)) if not source.empty else ""
     is_target = alias in context.catalog.preparation.aliases
-    fits = html_table(fit_rows(context, alias)) if is_target and not source.empty else ""
+    fits = model_section(context, alias) if is_target and not source.empty else ""
     return raw, prepared, summary, figure, gaps, fits
 
 
@@ -270,7 +348,7 @@ def layout(context: AppContext) -> html.Div:
             dcc.Graph(id="prep-heatmap"),
             html.H3("Lücken der Rohdaten"),
             html.Div(id="prep-gaps"),
-            html.H3("Regressionen je Monat"),
+            html.H3("Höhenoffset-Modell"),
             html.Div(id="prep-fits"),
             html.Div(
                 id="prep-modal",
@@ -320,21 +398,31 @@ def register(app: Dash, context: AppContext) -> None:
         Output("prep-modal-body", "children"),
         Output("prep-raw-coverage", "clickData"),
         Output("prep-coverage", "clickData"),
+        Output("prep-heatmap", "clickData"),
         Input("prep-raw-coverage", "clickData"),
         Input("prep-coverage", "clickData"),
+        Input("prep-heatmap", "clickData"),
         Input("prep-modal-close", "n_clicks"),
+        State("prep-series", "value"),
         prevent_initial_call=True,
     )
-    def _gap_popup(raw_click, prepared_click, _close):
+    def _gap_popup(raw_click, prepared_click, day_click, _close, alias):
         trigger = ctx.triggered_id
         if trigger == "prep-modal-close":
-            return "modal hidden", no_update, no_update, None, None
-        click = raw_click if trigger == "prep-raw-coverage" else prepared_click
+            return "modal hidden", no_update, no_update, None, None, None
+        click = {
+            "prep-raw-coverage": raw_click,
+            "prep-coverage": prepared_click,
+            "prep-heatmap": day_click,
+        }.get(trigger)
         if not click:  # clickData was just reset
-            return no_update, no_update, no_update, no_update, no_update
-        visible, title, children = show_gap_detail(
-            context, click, prepared=trigger == "prep-coverage"
-        )
+            return (no_update,) * 6
+        if trigger == "prep-heatmap":
+            visible, title, children = show_day_gap_detail(context, click, alias)
+        else:
+            visible, title, children = show_gap_detail(
+                context, click, prepared=trigger == "prep-coverage"
+            )
         if not visible:
-            return no_update, no_update, no_update, None, None
-        return "modal", title, children, None, None
+            return no_update, no_update, no_update, None, None, None
+        return "modal", title, children, None, None, None
