@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 
 import pandas as pd
 
-from kalix.analysis.coverage import completeness, summarize
+from kalix.analysis.coverage import completeness, gap_windows, summarize
 from kalix.analysis.forcing import ForcingGapError, build_forcing, latest_complete_start
 from kalix.analysis.preparation import (
     INTERPOLATED,
@@ -323,6 +323,37 @@ def windowed_coverage(context: AppContext) -> tuple[pd.DataFrame, pd.DataFrame]:
     yearly = completeness(frame, aliases, "YS")
     _blank_outside_span(yearly, frame, aliases)
     return frame, yearly
+
+
+def gap_detail_frame(
+    context: AppContext, alias: str, year: int, *, prepared: bool
+) -> tuple[pd.DataFrame, list[tuple[pd.Timestamp, pd.Timestamp]], list[str]]:
+    """(frame, windows around the gaps of ``alias`` in ``year``, aliases to chart).
+
+    The charted aliases are all preparation temperature series (so both stations show
+    even if only one has the gap) plus ``alias`` itself if it is something else.
+    ``prepared`` uses the prepared values inside the stored window (filled days carry
+    ``<alias>_source``); otherwise the raw stored values over their full span.
+    """
+    config = context.catalog.preparation
+    aliases = list(config.aliases) if config is not None else []
+    if alias not in aliases:
+        aliases.append(alias)
+    specs = [context.catalog.by_alias(name) for name in aliases]
+    if prepared:
+        window = context.store.read_window()
+        if window is None:
+            return pd.DataFrame(), [], aliases
+        frame = forcing_frame(
+            context, specs, f"{window[0]:%Y-%m-%d}", f"{window[1]:%Y-%m-%d}", use_prepared=True
+        )
+    else:
+        frame = context.store.read_frame(specs)
+    if frame.empty:
+        return pd.DataFrame(), [], aliases
+    bounds = (frame.index.min(), frame.index.max())
+    windows = gap_windows({alias: frame[alias]}, year, bounds=bounds)
+    return frame, windows, aliases
 
 
 @dataclass

@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from kalix.analysis.coverage import completeness, gap_intervals, summarize
+from kalix.analysis.coverage import completeness, gap_intervals, gap_windows, summarize
 from kalix.analysis.forcing import ForcingGapError, build_forcing, latest_complete_start
 from kalix.analysis.resample import resample
 
@@ -70,3 +70,31 @@ def test_build_forcing_and_gap_report():
             frame, precipitation="p", temperatures=["t"], start="2024-01-03", end="2024-01-05"
         )
     assert latest_complete_start(frame, ["p", "t"], "2024-01-04") == pd.Timestamp("2024-01-03")
+
+
+def test_gap_windows_pad_widen_and_clamp():
+    values = [1.0] * 100
+    values[1:3] = [None, None]  # near the start of the span
+    series = daily(values, name="x")
+    (window,) = gap_windows({"x": series}, 2024)
+    assert window[0] == series.index.min()  # clamped at the span start ...
+    assert (window[1] - window[0]).days + 1 >= 31  # ... but still a month long
+
+
+def test_gap_windows_merge_nearby_gaps_and_ignore_other_years():
+    values = [1.0] * 200
+    values[100:103] = [None] * 3
+    values[110] = None
+    values[180] = None
+    series = daily(values, name="x")
+    windows = gap_windows({"x": series}, 2024)
+    assert len(windows) == 2  # the first two gaps overlap once padded
+    assert windows[0][0] <= pd.Timestamp("2024-04-03") and windows[0][1] >= pd.Timestamp(
+        "2024-04-21"
+    )
+    assert gap_windows({"x": series}, 2023) == []
+
+
+def test_gap_windows_skip_missing_days_outside_the_observed_span():
+    series = daily([None, None] + [1.0] * 40, name="x")
+    assert gap_windows({"x": series}, 2024) == []

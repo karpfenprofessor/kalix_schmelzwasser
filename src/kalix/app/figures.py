@@ -10,6 +10,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from kalix.analysis.coverage import gap_intervals
+
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
 DISCHARGE_COLOR = "#2e9e6a"
@@ -284,6 +286,91 @@ PREPARATION_COLORS = {
 }
 _PREPARATION_CODES = {"missing": 0, "observed": 1, "interpolated": 2, "regression": 3}
 _MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+
+
+def gap_figure(
+    frame: pd.DataFrame,
+    window: tuple[pd.Timestamp, pd.Timestamp],
+    views: Sequence[SeriesView],
+    gap_alias: str,
+    *,
+    title: str | None = None,
+) -> go.Figure:
+    """One subplot per series over ``window``; the gaps of ``gap_alias`` are shaded.
+
+    Days filled by the preparation (``<alias>_source`` column) get colored markers.
+    """
+    part = frame.loc[window[0] : window[1]]
+    if part.empty or not views:
+        return empty_figure("Keine Daten für die Auswahl.")
+    figure = make_subplots(
+        rows=len(views),
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        subplot_titles=[f"{view.label} [{view.unit}]" for view in views],
+    )
+    for row, view in enumerate(views, start=1):
+        figure.add_trace(
+            go.Scatter(
+                x=part.index,
+                y=part[view.alias],
+                mode="lines+markers",
+                marker={"size": 4},
+                name=view.label,
+                line={"color": PALETTE[(row - 1) % len(PALETTE)], "width": 1.4},
+                connectgaps=False,
+                showlegend=False,
+                hovertemplate="%{x|%Y-%m-%d}<br>%{y:.2f} " + view.unit + "<extra></extra>",
+            ),
+            row=row,
+            col=1,
+        )
+        source_column = f"{view.alias}_source"
+        if source_column in part.columns:
+            for key in ("interpolated", "regression"):
+                filled = part.loc[part[source_column] == key, view.alias].dropna()
+                if filled.empty:
+                    continue
+                figure.add_trace(
+                    go.Scatter(
+                        x=filled.index,
+                        y=filled,
+                        mode="markers",
+                        marker={"size": 8, "color": PREPARATION_COLORS[key]},
+                        name=PREPARATION_LABELS[key],
+                        legendgroup=key,
+                        showlegend=not _legend_has(figure, key),
+                        hovertemplate="%{x|%Y-%m-%d}<br>%{y:.2f} "
+                        + view.unit
+                        + f"<br>{PREPARATION_LABELS[key]}<extra></extra>",
+                    ),
+                    row=row,
+                    col=1,
+                )
+    day = pd.Timedelta(hours=12)
+    for gap in gap_intervals(part[gap_alias], gap_alias):
+        figure.add_vrect(
+            x0=gap.start - day,
+            x1=gap.end + day,
+            fillcolor="rgba(214, 69, 69, 0.15)",
+            line_width=0,
+            layer="below",
+        )
+    figure.update_layout(
+        template="plotly_white",
+        height=max(340, 250 * len(views)),
+        title=title,
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.1},
+        margin={"l": 60, "r": 20, "t": 60, "b": 40},
+    )
+    figure.update_xaxes(range=[window[0] - day, window[1] + day])
+    return figure
+
+
+def _legend_has(figure: go.Figure, key: str) -> bool:
+    return any(trace.legendgroup == key and trace.showlegend for trace in figure.data)
 
 
 def preparation_figure(source: pd.Series) -> go.Figure:

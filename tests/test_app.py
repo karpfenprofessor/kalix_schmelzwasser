@@ -7,7 +7,13 @@ import pytest
 from conftest import daily_rows, fixture_bytes, hydro_csv, metobs_csv
 
 from kalix.app import create_app, data_page, prep_page, snow_page, viewer
-from kalix.app.figures import SeriesView, coverage_figure, snow_figure, timeseries_figure
+from kalix.app.figures import (
+    SeriesView,
+    coverage_figure,
+    gap_figure,
+    snow_figure,
+    timeseries_figure,
+)
 from kalix.app.prep_page import run_preparation, settings_text, update_prep
 from kalix.cli import main
 from kalix.context import open_context
@@ -475,3 +481,53 @@ def test_prep_series_dropdown_includes_untouched_series(synced):
     assert source.index.min() >= pd.Timestamp("2024-06-01")
     assert source.index.max() <= pd.Timestamp("2025-05-31")
     assert set(source) <= {"observed", "missing"}
+
+
+def _click(label: str, year: int, z: float) -> dict:
+    return {"points": [{"x": year, "y": label, "z": z}]}
+
+
+def test_gap_popup_shows_both_temperature_stations_raw_and_prepared(synced):
+    _relax_overlap(synced)
+    # An open gap (both stations, nothing to fill it) and a short one that gets filled.
+    for alias in (NIKKALUOKTA, TARFALA):
+        _delete_days(synced, alias, "2024-07-10", "2024-07-19")
+    _delete_days(synced, NIKKALUOKTA, "2024-07-03", "2024-07-04")
+    prepare_all(synced, "2024-01-01", "2025-06-30")
+    label = synced.catalog.by_alias(NIKKALUOKTA).display_label
+    labels = {synced.catalog.by_alias(a).display_label for a in (NIKKALUOKTA, TARFALA)}
+    for prepared in (False, True):
+        visible, title, children = prep_page.show_gap_detail(
+            synced, _click(label, 2024, 97.0), prepared=prepared
+        )
+        assert visible and "2024" in title
+        figure = children[0].figure
+        assert labels <= {trace.name for trace in figure.data}  # both stations, one has the gap
+        assert figure.layout.shapes  # shaded gap
+        start, end = figure.layout.xaxis.range
+        assert (pd.Timestamp(end) - pd.Timestamp(start)).days >= 30
+    # The prepared view marks the filled days.
+    assert {trace.name for trace in figure.data} & {"interpoliert", "regressiert"}
+
+
+def test_gap_popup_ignores_complete_or_unknown_cells(synced):
+    label = synced.catalog.by_alias(NIKKALUOKTA).display_label
+    assert prep_page.show_gap_detail(synced, _click(label, 2024, 100.0), prepared=False)[0] is False
+    assert prep_page.show_gap_detail(synced, None, prepared=False)[0] is False
+    assert prep_page.show_gap_detail(synced, _click("?", 2024, 50.0), prepared=False)[0] is False
+
+
+def test_gap_popup_for_non_temperature_series_adds_it(synced):
+    precipitation = synced.catalog.snow.precipitation
+    _delete_days(synced, precipitation, "2024-07-10", "2024-07-12")
+    label = synced.catalog.by_alias(precipitation).display_label
+    visible, _, children = prep_page.show_gap_detail(
+        synced, _click(label, 2024, 99.0), prepared=False
+    )
+    assert visible and len(children[0].figure.layout.annotations) == 3  # one subplot each
+
+
+def test_gap_figure_without_data_is_empty():
+    window = (pd.Timestamp("2024-01-01"), pd.Timestamp("2024-02-01"))
+    figure = gap_figure(pd.DataFrame({"a": []}), window, [SeriesView("a", "A", "°C")], "a")
+    assert not figure.data
