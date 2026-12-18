@@ -53,13 +53,13 @@ INDEX = (
 
 
 def create_app(context: AppContext) -> Dash:
-    app = Dash(__name__, title="Kalix Schmelzwasser", suppress_callback_exceptions=True)
+    app = Dash(__name__, title="Kalix Schmelzwasser Analyse", suppress_callback_exceptions=True)
     app.index_string = INDEX
     app.layout = html.Div(
         [
             html.Header(
                 [
-                    html.H1("Kalix Schmelzwasser"),
+                    html.H1("Kalix Schmelzwasser Analyse"),
                     html.P("Wetter- und Abflussdaten (SMHI Open Data) · lokale Analyse"),
                 ]
             ),

@@ -12,6 +12,7 @@ from plotly.subplots import make_subplots
 
 from kalix.analysis.coverage import Gap, gap_intervals
 
+UNIT_QUANTITIES = {"°C": "Temperatur", "mm": "Niederschlag", "m³/s": "Abfluss"}
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
 DISCHARGE_COLOR = "#2e9e6a"
@@ -53,8 +54,11 @@ def timeseries_figure(
         rows=len(units),
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.06,
-        subplot_titles=[f"[{unit}]" for unit in units],
+        vertical_spacing=0.1,
+        subplot_titles=[
+            f"{UNIT_QUANTITIES[unit]} [{unit}]" if unit in UNIT_QUANTITIES else f"[{unit}]"
+            for unit in units
+        ],
     )
     for position, view in enumerate(series):
         row = units.index(view.unit) + 1
@@ -92,7 +96,7 @@ def timeseries_figure(
         legend={"orientation": "h", "y": -0.12},
         margin={"l": 60, "r": 20, "t": 50, "b": 40},
     )
-    figure.update_xaxes(rangeslider={"visible": False})
+    figure.update_xaxes(rangeslider={"visible": False}, showticklabels=True)
     return figure
 
 

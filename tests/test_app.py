@@ -263,8 +263,8 @@ def test_winter_presets_start_with_the_current_winter():
         "Winter 2022/23",
         "Winter 2021/22",
     ]
-    assert (presets[0].start, presets[0].end) == ("2026-10-01", "2027-07-31")
-    assert (presets[-1].start, presets[-1].end) == ("2021-10-01", "2022-07-31")
+    assert (presets[0].start, presets[0].end) == ("2026-09-01", "2027-07-31")
+    assert (presets[-1].start, presets[-1].end) == ("2021-09-01", "2022-07-31")
 
 
 def test_winter_presets_before_august_use_the_winter_still_running():
@@ -294,7 +294,7 @@ def test_winter_preset_callback_sets_date_range(context):
     callback = app.callback_map
     assert any("viewer-period.start_date" in key for key in callback)
     preset = winter_presets()[1]
-    assert preset.start.endswith("-10-01") and preset.end.endswith("-07-31")
+    assert preset.start.endswith("-09-01") and preset.end.endswith("-07-31")
 
 
 NIKKALUOKTA = "nikkaluokta_temperature_c"
