@@ -78,7 +78,7 @@ def synced(context):
 
 def test_app_builds_layout_with_three_tabs(context):
     app = create_app(context)
-    tabs = app.layout.children[1]
+    tabs = app.layout().children[1]
     assert [tab.label for tab in tabs.children] == [
         "Chart Viewer",
         "SWE-Modell",
@@ -86,6 +86,16 @@ def test_app_builds_layout_with_three_tabs(context):
         "Daten & Sync",
     ]
     assert len(app.callback_map) >= 4
+
+
+def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):
+    app = create_app(synced)
+    assert callable(app.layout)
+    prepare_all(synced, START, END)
+    first = str(app.layout())
+    prepare_all(synced, END, END)
+    second = str(app.layout())
+    assert first != second
 
 
 def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
@@ -390,7 +400,7 @@ def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     assert len(fits) == 2  # model table and offset curve
     assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Ergebnis"] == "vollständig gefüllt"
     app = create_app(synced)
-    assert len(app.layout.children[1].children) == 4
+    assert len(app.layout().children[1].children) == 4
 
 
 def test_snow_page_source_switch_is_passed_to_the_model(synced):
