@@ -55,29 +55,40 @@ INDEX = (
 def create_app(context: AppContext) -> Dash:
     app = Dash(__name__, title="Kalix Schmelzwasser Analyse", suppress_callback_exceptions=True)
     app.index_string = INDEX
-    app.layout = html.Div(
-        [
-            html.Header(
-                [
-                    html.H1("Kalix Schmelzwasser Analyse"),
-                    html.P("Wetter- und Abflussdaten (SMHI Open Data) · lokale Analyse"),
-                ]
-            ),
-            dcc.Tabs(
-                value="viewer",
-                children=[
-                    dcc.Tab(label="Chart Viewer", value="viewer", children=viewer.layout(context)),
-                    dcc.Tab(label="SWE-Modell", value="snow", children=snow_page.layout(context)),
-                    dcc.Tab(
-                        label="Datenaufbereitung",
-                        value="prep",
-                        children=prep_page.layout(context),
-                    ),
-                    dcc.Tab(label="Daten & Sync", value="data", children=data_page.layout(context)),
-                ],
-            ),
-        ]
-    )
+
+    def serve_layout() -> html.Div:
+        """Built on every page load, so date pickers reflect the current preparation window."""
+        return html.Div(
+            [
+                html.Header(
+                    [
+                        html.H1("Kalix Schmelzwasser Analyse"),
+                        html.P("Wetter- und Abflussdaten (SMHI Open Data) · lokale Analyse"),
+                    ]
+                ),
+                dcc.Tabs(
+                    value="viewer",
+                    children=[
+                        dcc.Tab(
+                            label="Chart Viewer", value="viewer", children=viewer.layout(context)
+                        ),
+                        dcc.Tab(
+                            label="SWE-Modell", value="snow", children=snow_page.layout(context)
+                        ),
+                        dcc.Tab(
+                            label="Datenaufbereitung",
+                            value="prep",
+                            children=prep_page.layout(context),
+                        ),
+                        dcc.Tab(
+                            label="Daten & Sync", value="data", children=data_page.layout(context)
+                        ),
+                    ],
+                ),
+            ]
+        )
+
+    app.layout = serve_layout
     viewer.register(app, context)
     snow_page.register(app, context)
     prep_page.register(app, context)
