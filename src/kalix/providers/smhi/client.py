@@ -10,7 +10,7 @@ import httpx
 from kalix import __version__
 from kalix.providers.base import ProviderError, SeriesNotFoundError
 
-USER_AGENT = f"kalix-schmelzwasser/{__version__} (local research application)"
+USER_AGENT = f"kalix-smelt-predictor/{__version__} (local research application)"
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
