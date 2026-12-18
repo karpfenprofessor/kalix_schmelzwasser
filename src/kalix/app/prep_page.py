@@ -44,8 +44,8 @@ def _int(value) -> int:
 
 def settings_text(config: PreparationConfig) -> str:
     return (
-        f"Donor-Modell ab {config.min_overlap_days} gemeinsamen Tagen · "
-        f"Interpolation bis {config.max_interp_days} Tage, wenn beide Stationen fehlen"
+        f"Donor model from {config.min_overlap_days} common days · "
+        f"interpolation up to {config.max_interp_days} days when both stations are missing"
     )
 
 
@@ -61,16 +61,16 @@ def summary_rows(context: AppContext) -> list[dict]:
         row = stored.get(target.series_id, {})
         rows.append(
             {
-                "Reihe": target.display_label,
+                "Series": target.display_label,
                 "Donor": context.catalog.by_alias(donor_alias).display_label,
-                "Beobachtet": _int(row.get("observed_days")) if row else "–",
-                "Interpoliert": _int(row.get("interpolated_days")) if row else "–",
-                "Modelliert": _int(row.get("regression_days")) if row else "–",
-                "Ohne Wert": _int(row.get("missing_days")) if row else "–",
-                "Holdout-Paare": _int(row.get("holdout_pairs")) if row else "–",
+                "Observed": _int(row.get("observed_days")) if row else "–",
+                "Interpolated": _int(row.get("interpolated_days")) if row else "–",
+                "Modeled": _int(row.get("regression_days")) if row else "–",
+                "Missing": _int(row.get("missing_days")) if row else "–",
+                "Holdout pairs": _int(row.get("holdout_pairs")) if row else "–",
                 "Holdout-Bias (°C)": _number(row.get("holdout_bias"), 2) if row else "–",
                 "Holdout-RMSE (°C)": _number(row.get("holdout_rmse"), 2) if row else "–",
-                "Aufbereitet (UTC)": (
+                "Prepared (UTC)": (
                     pd.Timestamp(row["prepared_at"]).strftime("%Y-%m-%d %H:%M") if row else "–"
                 ),
             }
@@ -82,13 +82,13 @@ def gap_rows(context: AppContext, alias: str) -> list[dict]:
     gaps = preparation_gaps(context, alias)
     return [
         {
-            "Von": _date(row["start"]),
-            "Bis": _date(row["end"]),
-            "Tage": int(row["days"]),
-            "Donor-Modell": int(row["regression"]),
+            "From": _date(row["start"]),
+            "To": _date(row["end"]),
+            "Days": int(row["days"]),
+            "Donor model": int(row["regression"]),
             "Interpolation": int(row["interpolated"]),
-            "Ohne Wert": int(row["unfilled"]),
-            "Ergebnis": row["outcome"],
+            "Missing": int(row["unfilled"]),
+            "Outcome": row["outcome"],
         }
         for row in gaps.to_dict("records")
     ]
@@ -107,18 +107,18 @@ def model_rows(context: AppContext, alias: str) -> list[dict]:
     if record is None:
         return []
     donor = context.catalog.by_alias(context.catalog.preparation.donor_for(alias)).display_label
-    status = "angepasst" if record["fitted"] else f"nicht angepasst: {record['reason'] or ''}"
+    status = "fitted" if record["fitted"] else f"not fitted: {record['reason'] or ''}"
     return [
         {
             "Donor": donor,
-            "Gemeinsame Tage": int(record["pairs"]),
-            "Grundoffset (°C)": _number(record["intercept"], 2),
+            "Common days": int(record["pairs"]),
+            "Base offset (°C)": _number(record["intercept"], 2),
             "sin 1": _number(record["sin1"], 3),
             "cos 1": _number(record["cos1"], 3),
             "sin 2": _number(record["sin2"], 3),
             "cos 2": _number(record["cos2"], 3),
-            "γ (je °C Donor)": _number(record["gamma"], 3),
-            "Restabw. (°C)": _number(record["residual_sd"], 2),
+            "γ (per °C donor)": _number(record["gamma"], 3),
+            "Residual SD (°C)": _number(record["residual_sd"], 2),
             "R²": _number(record["r2"], 3),
             "Status": status,
         }
@@ -144,7 +144,7 @@ def model_section(context: AppContext, alias: str) -> list:
         children.append(
             dcc.Graph(
                 figure=offset_figure(
-                    days, offset_curve(fit, days), title=f"Höhenoffset {label} − Donor"
+                    days, offset_curve(fit, days), title=f"Height offset {label} − donor"
                 )
             )
         )
@@ -153,18 +153,18 @@ def model_section(context: AppContext, alias: str) -> list:
 
 def run_preparation(context: AppContext, start: str | None = None, end: str | None = None) -> str:
     if not start or not end:
-        return "Fehler: Bitte Beginn und Ende des Zeitraums wählen."
+        return "Error: Please choose the start and end of the period."
     if pd.Timestamp(start) > pd.Timestamp(end):
-        return "Fehler: Der Beginn des Zeitraums liegt nach dem Ende."
+        return "Error: The start of the period is after its end."
     try:
         reports = prepare_all(context, start, end)
     except ValueError as error:
-        return f"Fehler: {error}"
+        return f"Error: {error}"
     if not reports:
-        return "Keine Aufbereitung konfiguriert ([preparation] in config/catalog.toml)."
+        return "No preparation configured ([preparation] in config/catalog.toml)."
     return "\n".join(
         [
-            f"Aufbereitet für {_date(start)} bis {_date(end)}:",
+            f"Prepared for {_date(start)} to {_date(end)}:",
             *(report.summary() for report in reports),
         ]
     )
@@ -175,7 +175,7 @@ def _labels(context: AppContext) -> dict[str, str]:
 
 
 def raw_coverage(context: AppContext):
-    """Heatmap of the current (unprepared) data, as on the Daten tab."""
+    """Heatmap of the current (unprepared) data, as on the Data tab."""
     _, yearly = coverage_tables(context)
     return coverage_figure(yearly, _labels(context))
 
@@ -184,7 +184,7 @@ def prepared_coverage(context: AppContext):
     """Heatmap of the data kept for preparation, temperatures filled."""
     _, yearly = windowed_coverage(context)
     if yearly.empty:
-        return empty_figure("Noch nicht aufbereitet – Zeitraum wählen und „Aufbereiten“ drücken.")
+        return empty_figure("Not prepared yet – choose a period and press “Prepare”.")
     return coverage_figure(yearly, _labels(context))
 
 
@@ -209,10 +209,10 @@ def show_gap_detail(context: AppContext, click_data: dict | None, *, prepared: b
     year = int(point["x"])
     frame, windows, aliases = gap_detail_frame(context, alias, year, prepared=prepared)
     label = context.catalog.by_alias(alias).display_label
-    mode = "aufbereitet" if prepared else "Rohdaten"
-    title = f"{label} · {year} ({mode}): {z:.1f} % der Tage"
+    mode = "prepared" if prepared else "raw data"
+    title = f"{label} · {year} ({mode}): {z:.1f} % of days"
     if not windows:
-        return True, title, [html.Div("Keine Lücken im Datenbereich.", className="hint")]
+        return True, title, [html.Div("No gaps in the data range.", className="hint")]
     views = [
         SeriesView(spec.alias, spec.display_label, spec.info.unit)
         for spec in (context.catalog.by_alias(name) for name in aliases)
@@ -227,12 +227,12 @@ def show_gap_detail(context: AppContext, click_data: dict | None, *, prepared: b
     ]
     if len(windows) > MAX_GAP_WINDOWS:
         extra = len(windows) - MAX_GAP_WINDOWS
-        children.append(html.Div(f"… und {extra} weitere Lückenbereiche.", className="hint"))
+        children.append(html.Div(f"… and {extra} more gap ranges.", className="hint"))
     return True, title, children
 
 
 def heatmap_day(click_data: dict | None) -> pd.Timestamp | None:
-    """Calendar day of a clicked "Verlauf je Tag" cell (x = day on a leap-year axis, y = year)."""
+    """Calendar day of a clicked "Daily history" cell (x = day on a leap-year axis, y = year)."""
     points = (click_data or {}).get("points") or []
     if not points:
         return None
@@ -260,7 +260,7 @@ def show_day_gap_detail(context: AppContext, click_data: dict | None, alias: str
         for spec in (context.catalog.by_alias(name) for name in aliases)
     ]
     label = context.catalog.by_alias(alias).display_label
-    title = f"{label} · Lücke {gap.describe()} ({outcome})"
+    title = f"{label} · gap {gap.describe()} ({outcome})"
     figure = gap_figure(
         frame,
         window,
@@ -285,14 +285,14 @@ def update_prep(context: AppContext, alias: str | None):
         return (
             raw,
             prepared,
-            html.Div("Keine Aufbereitung konfiguriert.", className="hint"),
+            html.Div("No preparation configured.", className="hint"),
             empty_figure(""),
             "",
             "",
         )
     summary = html_table(summary_rows(context))
     if alias is None:
-        return raw, prepared, summary, empty_figure("Keine Reihe ausgewählt."), "", ""
+        return raw, prepared, summary, empty_figure("No series selected."), "", ""
     source = preparation_source(context, alias)
     figure = preparation_figure(source)
     gaps = html_table(gap_rows(context, alias)) if not source.empty else ""
@@ -305,7 +305,7 @@ def layout(context: AppContext) -> html.Div:
     config = context.catalog.preparation
     if config is None:
         return html.Div(
-            "Keine [preparation]-Konfiguration in config/catalog.toml.", className="page single"
+            "No [preparation] configuration in config/catalog.toml.", className="page single"
         )
     options = [
         {"label": context.catalog.by_alias(alias).display_label, "value": alias}
@@ -315,9 +315,9 @@ def layout(context: AppContext) -> html.Div:
     return html.Div(
         className="page single",
         children=[
-            html.H3("Aktuelle Daten"),
+            html.H3("Current data"),
             dcc.Graph(id="prep-raw-coverage"),
-            html.H3("Zeitraum"),
+            html.H3("Period"),
             html.Div(
                 className="row",
                 children=[
@@ -325,20 +325,20 @@ def layout(context: AppContext) -> html.Div:
                         id="prep-range",
                         start_date=start,
                         end_date=end,
-                        display_format="DD.MM.YYYY",
-                        start_date_placeholder_text="Von",
-                        end_date_placeholder_text="Bis",
+                        display_format="YYYY-MM-DD",
+                        start_date_placeholder_text="From",
+                        end_date_placeholder_text="To",
                     ),
-                    html.Button("Aufbereiten", id="prep-run", className="primary"),
+                    html.Button("Prepare", id="prep-run", className="primary"),
                     html.Span(settings_text(config), className="hint"),
                 ],
             ),
             dcc.Loading(html.Pre(id="prep-messages", className="log")),
-            html.H3("Aufbereitete Daten"),
+            html.H3("Prepared data"),
             dcc.Graph(id="prep-coverage"),
-            html.H3("Übersicht"),
+            html.H3("Overview"),
             html.Div(id="prep-summary"),
-            html.H3("Verlauf je Tag"),
+            html.H3("Daily history"),
             dcc.Dropdown(
                 id="prep-series",
                 options=options,
@@ -346,9 +346,9 @@ def layout(context: AppContext) -> html.Div:
                 clearable=False,
             ),
             dcc.Graph(id="prep-heatmap"),
-            html.H3("Lücken der Rohdaten"),
+            html.H3("Gaps in the raw data"),
             html.Div(id="prep-gaps"),
-            html.H3("Höhenoffset-Modell"),
+            html.H3("Height-offset model"),
             html.Div(id="prep-fits"),
             html.Div(
                 id="prep-modal",
@@ -360,7 +360,7 @@ def layout(context: AppContext) -> html.Div:
                             className="row",
                             children=[
                                 html.H3(id="prep-modal-title", className="grow"),
-                                html.Button("Schließen", id="prep-modal-close"),
+                                html.Button("Close", id="prep-modal-close"),
                             ],
                         ),
                         html.Div(id="prep-modal-body"),

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Local Dash/Plotly application for daily weather and discharge time series (Kalix river, northern Sweden). Data is fetched from providers (currently SMHI Open Data), stored in DuckDB with original values and quality codes, and shown in a chart viewer plus an interactive degree-day snow (SWE) model. README.md (German) documents usage, data model, and sync semantics in detail. UI text is German; code, docstrings, and errors are English.
+Local Dash/Plotly application for daily weather and discharge time series (Kalix river, northern Sweden). Data is fetched from providers (currently SMHI Open Data), stored in DuckDB with original values and quality codes, and shown in a chart viewer plus an interactive degree-day snow (SWE) model. README.md documents usage, data model, and sync semantics in detail. Everything (UI text, README, code, docstrings, errors) is English; only the SMHI source strings are Swedish.
 
 ## Commands
 

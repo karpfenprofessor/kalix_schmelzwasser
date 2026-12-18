@@ -72,7 +72,7 @@ def context(project, smhi, served):
 
 @pytest.fixture
 def synced(context):
-    assert "0 geändert" in data_page.run_sync(context, archive=False)
+    assert "0 changed" in data_page.run_sync(context, archive=False)
     return context
 
 
@@ -81,9 +81,9 @@ def test_app_builds_layout_with_three_tabs(context):
     tabs = app.layout().children[1]
     assert [tab.label for tab in tabs.children] == [
         "Chart Viewer",
-        "SWE-Modell",
-        "Datenaufbereitung",
-        "Daten & Sync",
+        "SWE model",
+        "Data preparation",
+        "Data & Sync",
     ]
     assert len(app.callback_map) >= 4
 
@@ -101,15 +101,15 @@ def test_app_layout_is_rebuilt_per_page_load_with_current_window(synced):
 def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
     ids = [spec.series_id for spec in context.catalog.series]
     empty = viewer.update_viewer(context, ids, START, END)
-    assert "Noch nicht aufbereitet" in empty.layout.annotations[0].text
+    assert "Not prepared yet" in empty.layout.annotations[0].text
     data_page.run_sync(context, archive=False)
     hint = viewer.update_viewer(context, ids, START, END)
-    assert "Noch nicht aufbereitet" in hint.layout.annotations[0].text
+    assert "Not prepared yet" in hint.layout.annotations[0].text
     prepare_all(context, START, END)
     figure = viewer.update_viewer(context, ids, START, END)
     names = [trace.name for trace in figure.data]
-    assert "Tarfala A – Temperatur" in names
-    assert "Bitte" in viewer.update_viewer(context, [], START, END).layout.annotations[0].text
+    assert "Tarfala A – Temperature" in names
+    assert "Please" in viewer.update_viewer(context, [], START, END).layout.annotations[0].text
 
 
 def test_viewer_shows_only_prepared_window_and_full_range_button(synced):
@@ -147,8 +147,8 @@ def test_snow_model_runs_with_defaults_and_reports_gaps(synced):
         stored["metadata"]["series"]["tarfala_temperature_c"]
         == "smhi:178970:air_temperature_daily_mean"
     )
-    assert any(trace.name == "Kaalasjärvi – Abfluss" for trace in figure.data)
-    assert "Konvergenz" in str(messages)
+    assert any(trace.name == "Kaalasjärvi – Discharge" for trace in figure.data)
+    assert "Convergence" in str(messages)
     json.dumps(stored["metadata"], default=str)
 
     outcome = run_snow_model(
@@ -168,16 +168,16 @@ def test_snow_weights_are_normalized_and_bad_input_reported(synced):
     _, messages, stored = snow_page.update_snow(
         synced, "2024-09-01", "2025-08-31", "2024-05-01", [0.5, 0.5], 3, -1, 1, 0, "zwei", "0.5/0.5"
     )
-    assert stored is None and "Ungültige" in str(messages)
+    assert stored is None and "Invalid" in str(messages)
     assert snow_page.parse_weight_sets("0.75/0.25; 0.5/0.5") == ((0.75, 0.25), (0.5, 0.5))
 
 
 def test_data_page_tables_after_sync(synced):
     rows, coverage, ingests = data_page.refresh(synced)
-    assert len(rows) == 4 and {row["Fehler"] for row in rows} == {""}
+    assert len(rows) == 4 and {row["Error"] for row in rows} == {""}
     assert {row["Status"] for row in ingests} == {"ok"}
     assert coverage.data[0].type == "heatmap"
-    assert "0 neu" in data_page.run_sync(synced, archive=False)
+    assert "0 new" in data_page.run_sync(synced, archive=False)
 
 
 def test_figure_builders_handle_units_and_empty_input():
@@ -188,9 +188,9 @@ def test_figure_builders_handle_units_and_empty_input():
     figure = timeseries_figure(frame, [SeriesView("a", "A", "°C"), SeriesView("b", "B", "mm")])
     assert len(figure.data) == 2 and figure.data[1].yaxis == "y2"
     assert figure.data[0].connectgaps is False
-    assert "Keine Daten" in timeseries_figure(frame.iloc[0:0], []).layout.annotations[0].text
-    assert "Keine" in snow_figure(pd.DataFrame(), {}).layout.annotations[0].text
-    assert "synchronisieren" in coverage_figure(pd.DataFrame(), {}).layout.annotations[0].text
+    assert "No data" in timeseries_figure(frame.iloc[0:0], []).layout.annotations[0].text
+    assert "No" in snow_figure(pd.DataFrame(), {}).layout.annotations[0].text
+    assert "sync" in coverage_figure(pd.DataFrame(), {}).layout.annotations[0].text
 
 
 def test_cli_init_sync_status_export(project, smhi, served, monkeypatch, capsys):
@@ -230,33 +230,35 @@ def test_station_table_and_map_after_sync(synced):
     kaalas = by_id["1456"]
     assert kaalas["catchment_name"] == "KALIXÄLVEN"
     assert kaalas["catchment_area_km2"] == pytest.approx(1472.5)
-    assert kaalas["parameters"] == "Abfluss (Tagesmittel)"
+    assert kaalas["parameters"] == "Discharge (daily mean)"
     assert by_id["179960"]["parameters"] == (
-        "Lufttemperatur (Tagesmittel), Niederschlag (Tagessumme)"
+        "Air temperature (daily mean), Precipitation (daily sum)"
     )
 
     rows = data_page.station_rows(records)
     kaalas_row = next(row for row in rows if row["ID"] == "1456")
-    assert kaalas_row["Breite"] == "67.7445" and kaalas_row["Aktiv"] == "Ja"
-    assert kaalas_row["Einzugsgebiet"] == "KALIXÄLVEN" and kaalas_row["Fläche (km²)"] == "1472.5"
+    assert kaalas_row["Latitude"] == "67.7445" and kaalas_row["Active"] == "Yes"
+    assert kaalas_row["Catchment"] == "KALIXÄLVEN" and kaalas_row["Area (km²)"] == "1472.5"
 
     table, figure = data_page.refresh_stations(synced)
     tbody = table.children.children[1]  # Table → [Thead, Tbody]
     assert len(tbody.children) == 3
     assert {trace.type for trace in figure.data} == {"scattermap"}
-    assert sorted(trace.name for trace in figure.data) == ["Abflussstation", "Wetterstation"]
+    assert sorted(trace.name for trace in figure.data) == ["Discharge station", "Weather station"]
     colors = {trace.name: trace.marker.color for trace in figure.data}
-    assert colors["Abflussstation"] != colors["Wetterstation"]
+    assert colors["Discharge station"] != colors["Weather station"]
     assert sum(len(trace.lat) for trace in figure.data) == 3
-    river = next(trace for trace in figure.data if trace.name == "Abflussstation")
-    assert "Abflussstation" in river.hovertext[0] and "Abfluss (Tagesmittel)" in river.hovertext[0]
+    river = next(trace for trace in figure.data if trace.name == "Discharge station")
+    assert (
+        "Discharge station" in river.hovertext[0] and "Discharge (daily mean)" in river.hovertext[0]
+    )
 
 
 def test_station_map_without_coordinates_shows_hint():
     from kalix.app.figures import station_map_figure
 
     figure = station_map_figure([{"name": "X", "station_id": "1", "latitude": None}])
-    assert figure.layout.annotations[0].text.startswith("Keine Stationskoordinaten")
+    assert figure.layout.annotations[0].text.startswith("No station coordinates")
 
 
 def test_winter_presets_start_with_the_current_winter():
@@ -266,7 +268,7 @@ def test_winter_presets_start_with_the_current_winter():
 
     presets = winter_presets(date(2026, 12, 17))
     assert [preset.label for preset in presets] == [
-        "Winter 2026/27 (laufend)",
+        "Winter 2026/27 (current)",
         "Winter 2025/26",
         "Winter 2024/25",
         "Winter 2023/24",
@@ -283,7 +285,7 @@ def test_winter_presets_before_august_use_the_winter_still_running():
     from kalix.app.viewer import winter_presets
 
     presets = winter_presets(date(2026, 3, 15))
-    assert presets[0].label == "Winter 2025/26 (laufend)"
+    assert presets[0].label == "Winter 2025/26 (current)"
     assert presets[1].label == "Winter 2024/25"
 
 
@@ -359,7 +361,7 @@ def test_preparation_fills_gaps_by_interpolation_regression_or_not_at_all(synced
     assert (observed == raw.reindex(observed.index)).all()
 
     gaps = preparation_gaps(synced, NIKKALUOKTA)
-    assert gaps["outcome"].tolist() == ["vollständig gefüllt", "offen", "vollständig gefüllt"]
+    assert gaps["outcome"].tolist() == ["fully filled", "open", "fully filled"]
 
 
 def test_snow_model_uses_prepared_temperatures_by_default(synced):
@@ -375,7 +377,7 @@ def test_snow_model_uses_prepared_temperatures_by_default(synced):
     forcing = prepared.result.metadata["forcing"]
     assert forcing["temperature_source"] == "prepared"
     assert forcing["sources"][TARFALA]["interpolated"] == 2
-    assert any("interpoliert" in notice for notice in prepared.notices)
+    assert any("interpolated" in notice for notice in prepared.notices)
 
     raw = run_snow_model(
         synced,
@@ -388,17 +390,17 @@ def test_snow_model_uses_prepared_temperatures_by_default(synced):
 def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     _relax_overlap(synced)
     _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
-    assert "Aufbereitet" in run_preparation(synced, "2024-01-01", "2025-12-31")
+    assert "Prepared" in run_preparation(synced, "2024-01-01", "2025-12-31")
     raw, prepared, summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
     assert len(raw.data) == 1 and len(prepared.data) == 1
-    assert {trace.name for trace in figure.data} >= {"beobachtet", "Donor-Modell"}
+    assert {trace.name for trace in figure.data} >= {"observed", "donor model"}
     assert not figure.layout.title.text
     assert "Nikkaluokta" in str(summary)
-    assert "Interpolation bis" in settings_text(synced.catalog.preparation)
+    assert "interpolation up to" in settings_text(synced.catalog.preparation)
     model = prep_page.model_rows(synced, NIKKALUOKTA)
-    assert len(model) == 1 and model[0]["Status"] == "angepasst"
+    assert len(model) == 1 and model[0]["Status"] == "fitted"
     assert len(fits) == 2  # model table and offset curve
-    assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Ergebnis"] == "vollständig gefüllt"
+    assert prep_page.gap_rows(synced, NIKKALUOKTA)[0]["Outcome"] == "fully filled"
     app = create_app(synced)
     assert len(app.layout().children[1].children) == 4
 
@@ -434,9 +436,9 @@ def test_preparation_window_cuts_data_and_is_reused(synced):
 
 
 def test_preparation_window_validation(synced):
-    assert "Fehler" in run_preparation(synced, "2024-06-01", "2024-01-01")
-    assert "Fehler" in run_preparation(synced, None, None)
-    assert "Fehler" in run_preparation(synced, "1990-01-01", "1990-02-01")
+    assert "Error" in run_preparation(synced, "2024-06-01", "2024-01-01")
+    assert "Error" in run_preparation(synced, None, None)
+    assert "Error" in run_preparation(synced, "1990-01-01", "1990-02-01")
     assert synced.store.read_window() is None  # nothing stored after a failure
 
 
@@ -519,7 +521,7 @@ def test_gap_popup_shows_both_temperature_stations_raw_and_prepared(synced):
         start, end = figure.layout.xaxis.range
         assert (pd.Timestamp(end) - pd.Timestamp(start)).days >= 30
     # The prepared view marks the filled days.
-    assert {trace.name for trace in figure.data} & {"interpoliert", "Donor-Modell"}
+    assert {trace.name for trace in figure.data} & {"interpolated", "donor model"}
 
 
 def test_gap_popup_ignores_complete_or_unknown_cells(synced):
@@ -566,7 +568,7 @@ def test_day_heatmap_click_opens_gap_popup(synced):
         visible, title, children = prep_page.show_day_gap_detail(
             synced, _day_click(day), NIKKALUOKTA
         )
-        assert visible and "Lücke" in title
+        assert visible and "gap" in title
         figure = children[0].figure
         assert labels <= {trace.name for trace in figure.data}
         # One shaded interval (drawn once per subplot): exactly the clicked gap.

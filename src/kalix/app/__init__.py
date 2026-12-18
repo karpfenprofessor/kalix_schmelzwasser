@@ -53,7 +53,7 @@ INDEX = (
 
 
 def create_app(context: AppContext) -> Dash:
-    app = Dash(__name__, title="Kalix Schmelzwasser Analyse", suppress_callback_exceptions=True)
+    app = Dash(__name__, title="Kalix Smelt Analysis", suppress_callback_exceptions=True)
     app.index_string = INDEX
 
     def serve_layout() -> html.Div:
@@ -62,8 +62,8 @@ def create_app(context: AppContext) -> Dash:
             [
                 html.Header(
                     [
-                        html.H1("Kalix Schmelzwasser Analyse"),
-                        html.P("Wetter- und Abflussdaten (SMHI Open Data) · lokale Analyse"),
+                        html.H1("Kalix Smelt Analysis"),
+                        html.P("Weather and discharge data (SMHI Open Data) · local analysis"),
                     ]
                 ),
                 dcc.Tabs(
@@ -73,15 +73,15 @@ def create_app(context: AppContext) -> Dash:
                             label="Chart Viewer", value="viewer", children=viewer.layout(context)
                         ),
                         dcc.Tab(
-                            label="SWE-Modell", value="snow", children=snow_page.layout(context)
+                            label="SWE model", value="snow", children=snow_page.layout(context)
                         ),
                         dcc.Tab(
-                            label="Datenaufbereitung",
+                            label="Data preparation",
                             value="prep",
                             children=prep_page.layout(context),
                         ),
                         dcc.Tab(
-                            label="Daten & Sync", value="data", children=data_page.layout(context)
+                            label="Data & Sync", value="data", children=data_page.layout(context)
                         ),
                     ],
                 ),

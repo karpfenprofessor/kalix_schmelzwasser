@@ -13,17 +13,17 @@ from kalix.services import SnowRequest, default_snow_period, run_snow_model
 
 def parse_numbers(text: str | None) -> tuple[float, ...]:
     if not text or not text.strip():
-        raise ValueError("Mindestens ein Wert erforderlich.")
+        raise ValueError("At least one value is required.")
     try:
         return tuple(float(part) for part in text.replace(";", ",").split(",") if part.strip())
     except ValueError:
-        raise ValueError(f"Ungültige Zahlenliste: {text!r}.") from None
+        raise ValueError(f"Invalid list of numbers: {text!r}.") from None
 
 
 def parse_weight_sets(text: str | None) -> tuple[tuple[float, ...], ...]:
     """``"0.75/0.25; 0.5/0.5"`` → ((0.75, 0.25), (0.5, 0.5))."""
     if not text or not text.strip():
-        raise ValueError("Mindestens ein Gewichtssatz erforderlich.")
+        raise ValueError("At least one weight set is required.")
     try:
         return tuple(
             tuple(float(value) for value in group.split("/"))
@@ -31,7 +31,7 @@ def parse_weight_sets(text: str | None) -> tuple[tuple[float, ...], ...]:
             if group.strip()
         )
     except ValueError:
-        raise ValueError(f"Ungültige Gewichtssätze: {text!r}.") from None
+        raise ValueError(f"Invalid weight sets: {text!r}.") from None
 
 
 def _number(id_: str, value: float, step: float = 0.1) -> dcc.Input:
@@ -41,7 +41,7 @@ def _number(id_: str, value: float, step: float = 0.1) -> dcc.Input:
 def layout(context: AppContext) -> html.Div:
     snow = context.catalog.snow
     if snow is None:
-        return html.Div("Kein [snow]-Abschnitt in config/catalog.toml.", className="page")
+        return html.Div("No [snow] section in config/catalog.toml.", className="page")
     warmup, display_start, display_end = default_snow_period(context)
     zones = list(snow.zones)
     default_sets = (
@@ -77,31 +77,31 @@ def layout(context: AppContext) -> html.Div:
             html.Div(
                 className="controls",
                 children=[
-                    html.Label("Anzeigezeitraum"),
+                    html.Label("Display period"),
                     dcc.DatePickerRange(
                         id="snow-display",
                         start_date=display_start,
                         end_date=display_end,
                         display_format="YYYY-MM-DD",
                     ),
-                    html.Label("Warm-up ab"),
+                    html.Label("Warm-up from"),
                     dcc.DatePickerSingle(
                         id="snow-warmup", date=warmup, display_format="YYYY-MM-DD"
                     ),
-                    html.Label("Zonen (Temperaturreihe, Gewicht)"),
+                    html.Label("Zones (temperature series, weight)"),
                     *zone_inputs,
-                    html.Small(f"Niederschlag für alle Zonen: {precipitation}", className="hint"),
-                    html.Label("Temperaturen"),
+                    html.Small(f"Precipitation for all zones: {precipitation}", className="hint"),
+                    html.Label("Temperatures"),
                     dcc.RadioItems(
                         id="snow-source",
                         options=[
-                            {"label": "Aufbereitet (Standard)", "value": "prepared"},
-                            {"label": "Rohdaten", "value": "raw"},
+                            {"label": "Prepared (default)", "value": "prepared"},
+                            {"label": "Raw data", "value": "raw"},
                         ],
                         value="prepared",
                         inline=True,
                     ),
-                    html.Label("Gradtagfaktor zentral [mm/(°C·d)]"),
+                    html.Label("Central degree-day factor [mm/(°C·d)]"),
                     dcc.Slider(
                         id="snow-factor",
                         min=0.5,
@@ -110,7 +110,7 @@ def layout(context: AppContext) -> html.Div:
                         value=3,
                         marks={value: str(value) for value in (1, 2, 3, 4, 5, 6, 7, 8)},
                     ),
-                    html.Label("Schwellen [°C]: Schnee ≤ / Regen ≥ / Schmelze >"),
+                    html.Label("Thresholds [°C]: snow ≤ / rain ≥ / melt >"),
                     html.Div(
                         className="row",
                         children=[
@@ -119,15 +119,15 @@ def layout(context: AppContext) -> html.Div:
                             _number("snow-t-melt", 0.0),
                         ],
                     ),
-                    html.Label("Szenarien: Gradtagfaktoren"),
+                    html.Label("Scenarios: degree-day factors"),
                     dcc.Input(id="snow-scenario-factors", value="2, 3, 5", debounce=True),
-                    html.Label("Szenarien: Gewichtssätze (Zonenreihenfolge)"),
+                    html.Label("Scenarios: weight sets (zone order)"),
                     dcc.Input(id="snow-scenario-weights", value=default_sets, debounce=True),
                     html.Div(
                         className="row",
                         children=[
-                            html.Button("CSV herunterladen", id="snow-download-csv"),
-                            html.Button("Metadaten (JSON)", id="snow-download-json"),
+                            html.Button("Download CSV", id="snow-download-csv"),
+                            html.Button("Metadata (JSON)", id="snow-download-json"),
                         ],
                     ),
                     dcc.Download(id="snow-download"),
@@ -137,11 +137,11 @@ def layout(context: AppContext) -> html.Div:
             html.Div(
                 className="output",
                 children=[
-                    dcc.Loading(dcc.Graph(id="snow-graph", figure=empty_figure("Lade…"))),
+                    dcc.Loading(dcc.Graph(id="snow-graph", figure=empty_figure("Loading…"))),
                     html.Div(id="snow-messages"),
                     html.P(
-                        "Unkalibrierter Schneespeicher-Proxy: Gewichte sind Annahmen, keine "
-                        "gemessenen Flächenanteile. Die Spannweite ist kein Konfidenzintervall.",
+                        "Uncalibrated snow-store proxy: weights are assumptions, not "
+                        "measured area fractions. The range is not a confidence interval.",
                         className="hint",
                     ),
                 ],
@@ -184,16 +184,16 @@ def update_snow(
             use_prepared=source != "raw",
         )
     except (TypeError, ValueError) as error:
-        return empty_figure("Ungültige Eingabe."), _messages([str(error)], error=True), None
+        return empty_figure("Invalid input."), _messages([str(error)], error=True), None
     outcome = run_snow_model(context, request)
     if outcome.error:
         return (
-            empty_figure("Keine Berechnung möglich."),
+            empty_figure("No calculation possible."),
             _messages([outcome.error], error=True),
             None,
         )
     discharge_label = (
-        context.catalog.by_alias(snow.discharge).display_label if snow.discharge else "Abfluss"
+        context.catalog.by_alias(snow.discharge).display_label if snow.discharge else "Discharge"
     )
     figure = snow_figure(
         outcome.result.frame,
@@ -202,10 +202,10 @@ def update_snow(
         discharge_label=discharge_label,
     )
     convergence = ", ".join(
-        f"Faktor {factor_}: {info['first_convergence_date'] or 'nicht konvergiert'}"
+        f"Factor {factor_}: {info['first_convergence_date'] or 'not converged'}"
         for factor_, info in outcome.result.convergence.items()
     )
-    notices = [*outcome.notices, f"Konvergenz der Startzustände (0 vs. 1000 mm): {convergence}."]
+    notices = [*outcome.notices, f"Convergence of initial states (0 vs. 1000 mm): {convergence}."]
     stored = {
         "csv": outcome.result.frame.to_csv(index_label="date", lineterminator="\n"),
         "metadata": outcome.result.metadata,

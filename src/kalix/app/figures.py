@@ -12,7 +12,7 @@ from plotly.subplots import make_subplots
 
 from kalix.analysis.coverage import Gap, gap_intervals
 
-UNIT_QUANTITIES = {"°C": "Temperatur", "mm": "Niederschlag", "m³/s": "Abfluss"}
+UNIT_QUANTITIES = {"°C": "Temperature", "mm": "Precipitation", "m³/s": "Discharge"}
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
 DISCHARGE_COLOR = "#2e9e6a"
@@ -48,7 +48,7 @@ def timeseries_figure(
     on hover.
     """
     if frame.empty or not series:
-        return empty_figure("Keine Daten für die Auswahl.")
+        return empty_figure("No data for the selection.")
     units = list(dict.fromkeys(view.unit for view in series))
     figure = make_subplots(
         rows=len(units),
@@ -81,7 +81,7 @@ def timeseries_figure(
                 connectgaps=False,
                 customdata=np.asarray(quality, dtype=object).reshape(-1, 1),
                 hovertemplate=(
-                    "%{x|%Y-%m-%d}<br>%{y:.2f} " + view.unit + "<br>Qualität: %{customdata[0]}"
+                    "%{x|%Y-%m-%d}<br>%{y:.2f} " + view.unit + "<br>Quality: %{customdata[0]}"
                     "<extra>" + view.label + "</extra>"
                 ),
             ),
@@ -105,11 +105,11 @@ def snow_figure(
     zone_labels: dict[str, str],
     *,
     discharge_column: str | None = None,
-    discharge_label: str = "Abfluss",
+    discharge_label: str = "Discharge",
 ) -> go.Figure:
     """Scenario band, central combined SWE, per-zone SWE, and observed discharge."""
     if frame.empty:
-        return empty_figure("Keine Modellergebnisse.")
+        return empty_figure("No model results.")
     figure = make_subplots(specs=[[{"secondary_y": True}]])
     figure.add_trace(
         go.Scatter(
@@ -129,8 +129,8 @@ def snow_figure(
             line={"width": 0},
             fill="tonexty",
             fillcolor=SCENARIO_COLOR,
-            name="Szenario-Spannweite",
-            hovertemplate="%{x|%Y-%m-%d}<br>min %{y:.0f} mm<extra>Szenarien</extra>",
+            name="Scenario range",
+            hovertemplate="%{x|%Y-%m-%d}<br>min %{y:.0f} mm<extra>Scenarios</extra>",
         )
     )
     for position, (zone, label) in enumerate(zone_labels.items(), start=1):
@@ -151,7 +151,7 @@ def snow_figure(
             x=frame.index,
             y=frame["combined_swe_mm"],
             mode="lines",
-            name="SWE zentral (gewichtet)",
+            name="SWE central (weighted)",
             line={"color": PALETTE[0], "width": 2.5},
             hovertemplate="%{y:.0f} mm",
         )
@@ -169,9 +169,9 @@ def snow_figure(
             ),
             secondary_y=True,
         )
-        figure.update_yaxes(title_text="Abfluss [m³/s]", secondary_y=True, showgrid=False)
+        figure.update_yaxes(title_text="Discharge [m³/s]", secondary_y=True, showgrid=False)
     figure.update_yaxes(
-        title_text="Schneewasseräquivalent [mm]", secondary_y=False, rangemode="tozero"
+        title_text="Snow water equivalent [mm]", secondary_y=False, rangemode="tozero"
     )
     figure.update_layout(
         template="plotly_white",
@@ -186,7 +186,7 @@ def snow_figure(
 def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
     """Heatmap of yearly completeness (share of days with values) per series."""
     if yearly.empty:
-        return empty_figure("Noch keine Daten – bitte synchronisieren.")
+        return empty_figure("No data yet – please sync.")
     columns = list(yearly.columns)
     figure = go.Figure(
         go.Heatmap(
@@ -196,8 +196,8 @@ def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
             zmin=0,
             zmax=100,
             colorscale=[[0, "#d64545"], [0.9, "#f2c14e"], [1, "#2e9e6a"]],
-            colorbar={"title": "% Tage"},
-            hovertemplate="%{y}<br>%{x}: %{z:.1f} % der Tage<extra></extra>",
+            colorbar={"title": "% of days"},
+            hovertemplate="%{y}<br>%{x}: %{z:.1f} % of days<extra></extra>",
         )
     )
     figure.update_layout(
@@ -210,9 +210,9 @@ def coverage_figure(yearly: pd.DataFrame, labels: dict[str, str]) -> go.Figure:
 
 STATION_CATEGORIES = {
     # category: (legend label, marker color)
-    "weather": ("Wetterstation", PALETTE[0]),
-    "river": ("Abflussstation", DISCHARGE_COLOR),
-    "mixed": ("Wetter- und Abflussstation", PALETTE[3]),
+    "weather": ("Weather station", PALETTE[0]),
+    "river": ("Discharge station", DISCHARGE_COLOR),
+    "mixed": ("Weather and discharge station", PALETTE[3]),
 }
 
 
@@ -220,11 +220,11 @@ def _station_hover(record: dict) -> str:
     label = STATION_CATEGORIES.get(record.get("category", ""), ("Station", ""))[0]
     lines = [f"<b>{record['name']}</b>", label, f"ID {record['station_id']}"]
     if record.get("parameters"):
-        lines.append(f"Daten: {record['parameters']}")
+        lines.append(f"Data: {record['parameters']}")
     if record.get("elevation_m") is not None:
-        lines.append(f"Höhe {record['elevation_m']:.1f} m ü. M.")
+        lines.append(f"Elevation {record['elevation_m']:.1f} m a.s.l.")
     if record.get("catchment_name"):
-        lines.append(f"Einzugsgebiet {record['catchment_name']}")
+        lines.append(f"Catchment {record['catchment_name']}")
     return "<br>".join(lines)
 
 
@@ -236,7 +236,7 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
         if record.get("latitude") is not None and record.get("longitude") is not None
     ]
     if not located:
-        return empty_figure("Keine Stationskoordinaten – bitte synchronisieren.")
+        return empty_figure("No station coordinates – please sync.")
     latitudes = [record["latitude"] for record in located]
     longitudes = [record["longitude"] for record in located]
     figure = go.Figure()
@@ -275,10 +275,10 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
 
 
 PREPARATION_LABELS = {
-    "missing": "ohne Wert",
-    "observed": "beobachtet",
-    "interpolated": "interpoliert",
-    "regression": "Donor-Modell",
+    "missing": "missing",
+    "observed": "observed",
+    "interpolated": "interpolated",
+    "regression": "donor model",
 }
 # Neutral for observed days so that filled days stand out; the two filled sources
 # use the first validated categorical slots of the reference palette.
@@ -289,7 +289,7 @@ PREPARATION_COLORS = {
     "regression": "#00b894",
 }
 _PREPARATION_CODES = {"missing": 0, "observed": 1, "interpolated": 2, "regression": 3}
-_MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 def offset_figure(days: np.ndarray, offsets: np.ndarray, *, title: str) -> go.Figure:
@@ -300,13 +300,13 @@ def offset_figure(days: np.ndarray, offsets: np.ndarray, *, title: str) -> go.Fi
             y=offsets,
             mode="lines",
             line={"color": PALETTE[0], "width": 2},
-            hovertemplate="Tag %{x}<br>%{y:.2f} °C<extra></extra>",
+            hovertemplate="Day %{x}<br>%{y:.2f} °C<extra></extra>",
         )
     )
     figure.update_layout(
         title=title,
-        xaxis={"title": "Tag im Jahr"},
-        yaxis={"title": "Offset (°C), Donor bei 0 °C"},
+        xaxis={"title": "Day of year"},
+        yaxis={"title": "Offset (°C), donor at 0 °C"},
         margin={"l": 60, "r": 20, "t": 50, "b": 40},
         height=300,
     )
@@ -329,7 +329,7 @@ def gap_figure(
     """
     part = frame.loc[window[0] : window[1]]
     if part.empty or not views:
-        return empty_figure("Keine Daten für die Auswahl.")
+        return empty_figure("No data for the selection.")
     figure = make_subplots(
         rows=len(views),
         cols=1,
@@ -403,7 +403,7 @@ def _legend_has(figure: go.Figure, key: str) -> bool:
 def preparation_figure(source: pd.Series) -> go.Figure:
     """Year × day heatmap of how each day was obtained (observed, filled, or missing)."""
     if source.empty:
-        return empty_figure("Keine aufbereiteten Daten.")
+        return empty_figure("No prepared data.")
     keys = list(PREPARATION_LABELS)
     index = pd.DatetimeIndex(source.index)
     # Day-of-year on a fixed leap-year axis, so columns line up across years.
