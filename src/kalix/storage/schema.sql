@@ -1,5 +1,5 @@
--- Schema version 3. Applied by kalix.storage.store.TimeSeriesStore.
--- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables.
+-- Schema version 4. Applied by kalix.storage.store.TimeSeriesStore.
+-- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 
@@ -142,4 +142,12 @@ CREATE TABLE IF NOT EXISTS preparation_summary (
     holdout_pairs INTEGER NOT NULL,
     holdout_bias DOUBLE,
     holdout_rmse DOUBLE
+);
+
+-- Version 4: the period kept for preparation (single row, id = 1).
+CREATE TABLE IF NOT EXISTS preparation_window (
+    id INTEGER PRIMARY KEY,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    prepared_at TIMESTAMP NOT NULL
 );

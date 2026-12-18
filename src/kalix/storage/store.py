@@ -20,7 +20,7 @@ import pandas as pd
 
 from kalix.core.models import SeriesMeta, SeriesSpec, Station, validate_observations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class StoreLockedError(RuntimeError):
@@ -593,6 +593,26 @@ class TimeSeriesStore:
         )
         frame["value"] = frame["value"].astype("float64")
         return frame
+
+    def write_window(self, start: str | datetime, end: str | datetime) -> None:
+        """Remember the period kept for preparation (replaces any earlier one)."""
+        with self._lock:
+            self._con.execute(
+                """
+                INSERT INTO preparation_window VALUES (1, ?::DATE, ?::DATE, ?)
+                ON CONFLICT (id) DO UPDATE SET start_date = excluded.start_date,
+                    end_date = excluded.end_date, prepared_at = excluded.prepared_at
+                """,
+                [start, end, _now()],
+            )
+
+    def read_window(self) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+        frame = self._query(
+            "SELECT start_date::TIMESTAMP AS s, end_date::TIMESTAMP AS e FROM preparation_window"
+        )
+        if frame.empty:
+            return None
+        return pd.Timestamp(frame.at[0, "s"]), pd.Timestamp(frame.at[0, "e"])
 
     def preparation_fits(self) -> pd.DataFrame:
         return self._query("SELECT * FROM preparation_fits ORDER BY series_id, month")

@@ -40,8 +40,8 @@ def cmd_sync(context: AppContext, args) -> int:
     return 0 if all(report.ok for report in reports) else 1
 
 
-def cmd_prepare(context: AppContext, _args) -> int:
-    reports = prepare_all(context)
+def cmd_prepare(context: AppContext, args) -> int:
+    reports = prepare_all(context, args.start, args.end)
     if not reports:
         print("No preparation configured ([preparation] in config/catalog.toml).")
         return 0
@@ -125,7 +125,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--archive", action="store_true", help="Also re-download quality-controlled archives."
     )
     commands.add_parser("status", help="Show coverage, sync state, and recent ingests.")
-    commands.add_parser("prepare", help="Rebuild gap-filled temperature series from the store.")
+    prepare = commands.add_parser(
+        "prepare", help="Rebuild gap-filled temperature series from the store."
+    )
+    prepare.add_argument(
+        "--from", dest="start", help="First day kept (default: stored window, else all data)."
+    )
+    prepare.add_argument("--to", dest="end", help="Last day kept (default: stored window).")
     reparse = commands.add_parser("reparse", help="Re-apply archived raw payloads.")
     reparse.add_argument("--series", help="Comma-separated aliases or series ids.")
     export = commands.add_parser("export", help="Write a wide daily table (.csv or .parquet).")

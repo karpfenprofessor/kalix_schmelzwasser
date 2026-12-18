@@ -286,7 +286,7 @@ _PREPARATION_CODES = {"missing": 0, "observed": 1, "interpolated": 2, "regressio
 _MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
 
 
-def preparation_figure(source: pd.Series, title: str = "") -> go.Figure:
+def preparation_figure(source: pd.Series) -> go.Figure:
     """Year × day heatmap of how each day was obtained (observed, filled, or missing)."""
     if source.empty:
         return empty_figure("Keine aufbereiteten Daten.")
@@ -344,10 +344,9 @@ def preparation_figure(source: pd.Series, title: str = "") -> go.Figure:
     figure.update_xaxes(tickvals=month_starts, ticktext=list(_MONTHS), showgrid=False)
     figure.update_yaxes(autorange="reversed", dtick=5, showgrid=False)
     figure.update_layout(
-        title=title,
         template="plotly_white",
         height=max(320, 16 * len(codes.index) + 150),
-        margin={"l": 50, "r": 20, "t": 60, "b": 40},
+        margin={"l": 50, "r": 20, "t": 40, "b": 40},
         legend={"orientation": "h", "y": 1.12, "x": 0},
     )
     return figure

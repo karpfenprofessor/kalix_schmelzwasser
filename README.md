@@ -34,7 +34,9 @@ DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet d
 - **Chart Viewer** – Serien und Zeitraum wählen, dazu Winter-Voreinstellungen (jeweils
   1. Oktober bis 31. Juli des Folgejahres: der laufende bzw. kommende Winter und die fünf davor).
   Pro Einheit ein Diagramm; Lücken bleiben als Unterbrechung sichtbar; der
-  Originalqualitätscode steht im Tooltip.
+  Originalqualitätscode steht im Tooltip. Gezeigt werden nur aufbereitete Daten (Zeitraum und
+  aufbereitete Temperaturen der Datenaufbereitung); der Knopf „Gesamter aufbereiteter Zeitraum“
+  setzt den Zeitraum auf das gespeicherte Fenster.
 - **Datenaufbereitung** – Lücken der Temperaturreihen: Quelle je Tag als Kalender, Lückenliste
   mit Ergebnis, Regressionen je Monat (R², Restabweichung, akzeptiert/abgelehnt), Holdout-Fehler.
   „Neu aufbereiten“ rechnet neu.
@@ -133,6 +135,15 @@ Für die beiden Temperaturreihen gilt (Konfiguration `[preparation]` in
 2. **Interpolation** zwischen beobachteten Nachbarn, nur für Lücken von höchstens
    3 Tagen, wenn die Regression nicht greift.
 3. Sonst bleibt der Tag offen. Außerhalb der beobachteten Spanne wird nichts ergänzt.
+
+Der Zeitraum wird oben in der Tab gewählt (Von–Bis, Standard: gemeinsame Überlappung
+aller Reihen) und beim Drücken von „Aufbereiten“ gespeichert (Tabelle
+`preparation_window`). Es gibt einen globalen Zeitraum für alle Reihen. Regression und
+Holdout verwenden nur Daten innerhalb des Zeitraums; Tage außerhalb fehlen in
+`prepared_observations`. Die Rohdaten bleiben unverändert. Der gespeicherte Zeitraum gilt
+auch für `kalix prepare` (optional `--from`/`--to`), den Sync und das SWE-Modell, das
+Zeiträume außerhalb ablehnt. Die Tab zeigt die aktuellen Daten und die aufbereiteten Daten
+als jährliche Vollständigkeit (alle Reihen; nur Temperaturen werden ergänzt).
 
 Niederschlag wird nicht aufbereitet. Qualitätscodes spielen keine Rolle: jeder
 gespeicherte Messwert wird verwendet. Die Aufbereitung wird nach jedem erfolgreichen

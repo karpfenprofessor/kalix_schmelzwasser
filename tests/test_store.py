@@ -202,4 +202,11 @@ def test_version_one_database_is_migrated_in_place(tmp_path):
         assert store.stations().iloc[0]["owner"] == "SMHI"
     with TimeSeriesStore(path) as store:  # reopening is a no-op
         assert store.stations().iloc[0]["owner"] == "SMHI"
-        assert store._con.execute("SELECT version FROM schema_version").fetchone()[0] == 3
+        assert store._con.execute("SELECT version FROM schema_version").fetchone()[0] == 4
+
+
+def test_preparation_window_round_trip(store):
+    assert store.read_window() is None
+    store.write_window("2020-01-01", "2023-12-31")
+    store.write_window("2021-02-03", "2022-04-05")  # replaces
+    assert store.read_window() == (pd.Timestamp("2021-02-03"), pd.Timestamp("2022-04-05"))

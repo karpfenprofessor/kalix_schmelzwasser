@@ -14,10 +14,13 @@ from kalix.context import open_context
 from kalix.services import (
     SnowRequest,
     default_snow_period,
+    default_window,
     preparation_gaps,
     preparation_source,
     prepare_all,
+    prepared_view_frame,
     run_snow_model,
+    windowed_coverage,
 )
 
 START, END = "2024-05-01", "2025-08-31"
@@ -82,12 +85,29 @@ def test_app_builds_layout_with_three_tabs(context):
 def test_viewer_shows_empty_hint_before_sync_and_series_after(context):
     ids = [spec.series_id for spec in context.catalog.series]
     empty = viewer.update_viewer(context, ids, START, END)
-    assert "Keine Daten" in empty.layout.annotations[0].text
+    assert "Noch nicht aufbereitet" in empty.layout.annotations[0].text
     data_page.run_sync(context, archive=False)
+    hint = viewer.update_viewer(context, ids, START, END)
+    assert "Noch nicht aufbereitet" in hint.layout.annotations[0].text
+    prepare_all(context, START, END)
     figure = viewer.update_viewer(context, ids, START, END)
     names = [trace.name for trace in figure.data]
     assert "Tarfala A – Temperatur" in names
     assert "Bitte" in viewer.update_viewer(context, [], START, END).layout.annotations[0].text
+
+
+def test_viewer_shows_only_prepared_window_and_full_range_button(synced):
+    assert viewer.full_range(synced) is None
+    prepare_all(synced, "2024-06-01", "2025-03-31")
+    assert viewer.full_range(synced) == ("2024-06-01", "2025-03-31")
+    specs = list(synced.catalog.series)
+    frame = prepared_view_frame(synced, specs, "2024-01-01", "2026-01-01")
+    assert frame.index.min() == pd.Timestamp("2024-06-01")
+    assert frame.index.max() == pd.Timestamp("2025-03-31")
+    assert not any(column.endswith("_quality") and "temperature" in column for column in frame)
+    assert prepared_view_frame(synced, specs, "2025-06-01", "2025-07-01").empty
+    layout = str(viewer.layout(synced))
+    assert "viewer-full-range" in layout
 
 
 def test_snow_model_runs_with_defaults_and_reports_gaps(synced):
@@ -352,9 +372,11 @@ def test_snow_model_uses_prepared_temperatures_by_default(synced):
 def test_preparation_tab_functions_show_summary_gaps_and_fits(synced):
     _relax_overlap(synced)
     _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
-    assert "Aufbereitet" in run_preparation(synced)
-    summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
+    assert "Aufbereitet" in run_preparation(synced, "2024-01-01", "2025-12-31")
+    raw, prepared, summary, figure, gaps, fits = update_prep(synced, NIKKALUOKTA)
+    assert len(raw.data) == 1 and len(prepared.data) == 1
     assert {trace.name for trace in figure.data} >= {"beobachtet", "regressiert"}
+    assert not figure.layout.title.text
     assert "Nikkaluokta" in str(summary)
     assert "Interpolation bis" in settings_text(synced.catalog.preparation)
     assert len(prep_page.fit_rows(synced, NIKKALUOKTA)) == 12
@@ -373,3 +395,83 @@ def test_snow_page_source_switch_is_passed_to_the_model(synced):
     assert stored is not None and stored["metadata"]["forcing"]["temperature_source"] == "prepared"
     _, messages, stored = snow_page.update_snow(synced, *args, *scenarios, "raw")
     assert stored is None and "Missing forcing" in str(messages)
+
+
+def test_preparation_window_cuts_data_and_is_reused(synced):
+    _relax_overlap(synced)
+    reports = prepare_all(synced, "2024-06-01", "2024-10-31")
+    assert reports
+    series_id = synced.catalog.by_alias(NIKKALUOKTA).series_id
+    prepared = synced.store.read_prepared([series_id])
+    assert prepared["label_date"].min() >= pd.Timestamp("2024-06-01")
+    assert prepared["label_date"].max() <= pd.Timestamp("2024-10-31")
+    assert synced.store.read_window() == (pd.Timestamp("2024-06-01"), pd.Timestamp("2024-10-31"))
+    # A second call without arguments reuses the stored window.
+    prepare_all(synced)
+    again = synced.store.read_prepared([series_id])
+    assert again["label_date"].max() <= pd.Timestamp("2024-10-31")
+    assert synced.store.read_window()[0] == pd.Timestamp("2024-06-01")
+    # Observations are untouched.
+    assert synced.store.read_long([series_id])["label_date"].min() < pd.Timestamp("2024-06-01")
+
+
+def test_preparation_window_validation(synced):
+    assert "Fehler" in run_preparation(synced, "2024-06-01", "2024-01-01")
+    assert "Fehler" in run_preparation(synced, None, None)
+    assert "Fehler" in run_preparation(synced, "1990-01-01", "1990-02-01")
+    assert synced.store.read_window() is None  # nothing stored after a failure
+
+
+def test_default_window_is_common_overlap(synced):
+    start, end = default_window(synced)
+    table = synced.store.series_table()
+    assert start == table["first_date"].max() and end == table["last_date"].min()
+    assert prep_page.window_dates(synced) == (f"{start:%Y-%m-%d}", f"{end:%Y-%m-%d}")
+
+
+def test_windowed_coverage_uses_prepared_temperatures_and_raw_rest(synced):
+    _relax_overlap(synced)
+    _delete_days(synced, NIKKALUOKTA, "2024-07-10", "2024-07-19")
+    assert windowed_coverage(synced)[0].empty  # nothing prepared yet
+    prepare_all(synced, "2024-01-01", "2025-06-30")
+    frame, yearly = windowed_coverage(synced)
+    assert frame.index.min() == pd.Timestamp("2024-01-01")
+    assert frame.index.max() == pd.Timestamp("2025-06-30")
+    assert frame.loc["2024-07-12", NIKKALUOKTA] == frame.loc["2024-07-12", NIKKALUOKTA]  # filled
+    raw = synced.store.read_frame(list(synced.catalog.series), "2024-01-01", "2025-06-30")
+    assert raw.loc["2024-07-12", NIKKALUOKTA] != raw.loc["2024-07-12", NIKKALUOKTA]  # NaN raw
+    precipitation = synced.catalog.snow.precipitation
+    assert frame[precipitation].equals(raw[precipitation])
+    assert yearly.index.max().year == 2025
+
+
+def test_snow_model_rejects_dates_outside_the_window(synced):
+    prepare_all(synced, "2024-05-01", "2025-08-31")
+    weights = {"nikkaluokta": 0.5, "tarfala": 0.5}
+    outcome = run_snow_model(synced, SnowRequest("2024-04-01", "2024-09-01", "2025-08-31", weights))
+    assert outcome.result is None and "2024-05-01" in outcome.error
+    outcome = run_snow_model(synced, SnowRequest("2024-05-01", "2024-09-01", "2025-09-30", weights))
+    assert outcome.result is None and "2025-08-31" in outcome.error
+    warmup, _, end = default_snow_period(synced)
+    assert "2024-05-01" <= warmup and end <= "2025-08-31"
+    assert (
+        run_snow_model(synced, SnowRequest("2024-05-01", "2024-09-01", "2025-08-31", weights)).error
+        is None
+    )
+
+
+def test_prep_layout_has_range_picker(synced):
+    assert "prep-range" in str(prep_page.layout(synced))
+
+
+def test_prep_series_dropdown_includes_untouched_series(synced):
+    precipitation = synced.catalog.snow.precipitation
+    layout = str(prep_page.layout(synced))
+    assert precipitation in layout and "kaalasjarvi_discharge_m3_s" in layout
+    prepare_all(synced, "2024-06-01", "2025-05-31")
+    _, _, _, figure, gaps, fits = update_prep(synced, precipitation)
+    assert len(figure.data) > 1 and fits == ""
+    source = preparation_source(synced, precipitation)
+    assert source.index.min() >= pd.Timestamp("2024-06-01")
+    assert source.index.max() <= pd.Timestamp("2025-05-31")
+    assert set(source) <= {"observed", "missing"}

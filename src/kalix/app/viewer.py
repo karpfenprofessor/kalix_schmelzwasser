@@ -11,7 +11,7 @@ from dash.exceptions import PreventUpdate
 
 from kalix.app.figures import SeriesView, empty_figure, timeseries_figure
 from kalix.context import AppContext
-from kalix.services import view_frame
+from kalix.services import prepared_view_frame
 
 WINTERS = 5
 
@@ -48,9 +48,28 @@ def winter_presets(today: date | None = None, count: int = WINTERS) -> list[Wint
     return presets
 
 
+def full_range(context: AppContext) -> tuple[str, str] | None:
+    """The prepared window as ISO dates, or None if nothing has been prepared."""
+    window = context.store.read_window()
+    if window is None:
+        return None
+    return f"{window[0]:%Y-%m-%d}", f"{window[1]:%Y-%m-%d}"
+
+
+def window_hint(context: AppContext) -> str:
+    window = context.store.read_window()
+    if window is None:
+        return "Noch nicht aufbereitet."
+    return (
+        "Angezeigt werden nur aufbereitete Daten "
+        f"(Zeitraum: {window[0]:%d.%m.%Y} – {window[1]:%d.%m.%Y})."
+    )
+
+
 def layout(context: AppContext) -> html.Div:
     specs = context.catalog.series
     today = pd.Timestamp.today().normalize()
+    window = full_range(context)
     return html.Div(
         className="page",
         children=[
@@ -67,9 +86,15 @@ def layout(context: AppContext) -> html.Div:
                     html.Label("Zeitraum"),
                     dcc.DatePickerRange(
                         id="viewer-period",
-                        start_date=(today - pd.DateOffset(years=3)).date().isoformat(),
-                        end_date=today.date().isoformat(),
+                        start_date=window[0]
+                        if window
+                        else (today - pd.DateOffset(years=3)).date().isoformat(),
+                        end_date=window[1] if window else today.date().isoformat(),
                         display_format="YYYY-MM-DD",
+                    ),
+                    html.Div(window_hint(context), id="viewer-hint", className="hint"),
+                    html.Button(
+                        "Gesamter aufbereiteter Zeitraum", id="viewer-full-range", n_clicks=0
                     ),
                     html.Div(
                         className="row",
@@ -101,7 +126,11 @@ def update_viewer(
     if not series_ids:
         return empty_figure("Bitte mindestens eine Zeitreihe auswählen.")
     specs = [context.catalog.by_id(series_id) for series_id in series_ids]
-    frame = view_frame(context, specs, start, end)
+    if context.store.read_window() is None:
+        return empty_figure(
+            "Noch nicht aufbereitet – unter „Datenaufbereitung“ Zeitraum wählen und aufbereiten."
+        )
+    frame = prepared_view_frame(context, specs, start, end)
     if frame.empty or frame[[spec.alias for spec in specs]].isna().all().all():
         return empty_figure("Keine Daten im Zeitraum – ggf. unter „Daten & Sync“ synchronisieren.")
     views = [SeriesView(spec.alias, spec.display_label, spec.info.unit) for spec in specs]
@@ -113,9 +142,15 @@ def register(app: Dash, context: AppContext) -> None:
         Output("viewer-period", "start_date"),
         Output("viewer-period", "end_date"),
         Input({"type": "viewer-winter", "index": ALL}, "n_clicks"),
+        Input("viewer-full-range", "n_clicks"),
         prevent_initial_call=True,
     )
-    def _winter(_clicks):
+    def _winter(_clicks, _full):
+        if ctx.triggered_id == "viewer-full-range":
+            window = full_range(context)
+            if window is None:
+                raise PreventUpdate
+            return window
         if not isinstance(ctx.triggered_id, dict):
             raise PreventUpdate
         preset = winter_presets()[ctx.triggered_id["index"]]
@@ -123,9 +158,10 @@ def register(app: Dash, context: AppContext) -> None:
 
     @app.callback(
         Output("viewer-graph", "figure"),
+        Output("viewer-hint", "children"),
         Input("viewer-series", "value"),
         Input("viewer-period", "start_date"),
         Input("viewer-period", "end_date"),
     )
     def _update(series_ids, start, end):
-        return update_viewer(context, series_ids, start, end)
+        return update_viewer(context, series_ids, start, end), window_hint(context)

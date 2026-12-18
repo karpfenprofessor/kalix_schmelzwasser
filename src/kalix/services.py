@@ -72,18 +72,69 @@ def _daily_values(context: AppContext, spec: SeriesSpec) -> pd.Series:
     return pd.Series(long["value"].to_numpy(dtype="float64"), index=index)
 
 
-def prepare_all(context: AppContext) -> list[PreparationReport]:
-    """Recompute every configured preparation from the stored observations."""
+def default_window(context: AppContext) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Common overlap of all catalog series (latest first date, earliest last date).
+
+    Falls back to the full span when the series do not overlap; None without any data.
+    """
+    table = context.store.series_table()
+    aliases = {spec.alias for spec in context.catalog.series}
+    table = table.loc[table["alias"].isin(aliases)].dropna(subset=["first_date", "last_date"])
+    if table.empty:
+        return None
+    start, end = table["first_date"].max(), table["last_date"].min()
+    if start > end:
+        start, end = table["first_date"].min(), table["last_date"].max()
+    return pd.Timestamp(start), pd.Timestamp(end)
+
+
+def current_window(context: AppContext) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """The stored preparation window, else the default one."""
+    return context.store.read_window() or default_window(context)
+
+
+def _cut(series: pd.Series, window: tuple[pd.Timestamp, pd.Timestamp] | None) -> pd.Series:
+    return series if window is None else series.loc[window[0] : window[1]]
+
+
+def prepare_all(
+    context: AppContext,
+    start: str | pd.Timestamp | None = None,
+    end: str | pd.Timestamp | None = None,
+) -> list[PreparationReport]:
+    """Recompute every configured preparation from the stored observations.
+
+    With ``start``/``end`` the period is stored as the preparation window; otherwise the
+    stored window is reused, and without one the full observed span is prepared. Target
+    and donor are cut to the window first, so fits and holdout use only data inside it.
+    Observations themselves are never changed.
+    """
     config, settings = context.catalog.preparation, preparation_settings(context)
     if config is None or settings is None:
         return []
-    reports = []
+    window = context.store.read_window()
+    if start is not None or end is not None:
+        base = window or default_window(context)
+        first = pd.Timestamp(start) if start is not None else (base[0] if base else None)
+        last = pd.Timestamp(end) if end is not None else (base[1] if base else None)
+        if first is None or last is None:
+            raise ValueError("Keine Daten vorhanden, Zeitraum kann nicht bestimmt werden.")
+        if first > last:
+            raise ValueError("Der Beginn des Zeitraums liegt nach dem Ende.")
+        window = (first, last)
+
+    computed = []
     for target_alias, donor_alias in config.donors:
         target = context.catalog.by_alias(target_alias)
         donor = context.catalog.by_alias(donor_alias)
-        result = prepare_temperature(
-            _daily_values(context, target), _daily_values(context, donor), settings
-        )
+        target_values = _cut(_daily_values(context, target), window)
+        donor_values = _cut(_daily_values(context, donor), window)
+        if target_values.dropna().empty:
+            raise ValueError(f"{target.display_label}: keine Werte im gewählten Zeitraum.")
+        computed.append((target, donor, prepare_temperature(target_values, donor_values, settings)))
+
+    reports = []
+    for target, donor, result in computed:
         counts = source_counts(result.frame["source"])
         holdout = result.holdout
         summary = {
@@ -117,6 +168,8 @@ def prepare_all(context: AppContext) -> list[PreparationReport]:
                 fits=fits,
             )
         )
+    if window is not None and reports:
+        context.store.write_window(window[0], window[1])
     return reports
 
 
@@ -129,8 +182,20 @@ def sync_and_prepare(
 
 
 def preparation_source(context: AppContext, alias: str) -> pd.Series:
-    """Daily source label (observed / interpolated / regression / missing) over the span."""
+    """Daily source label (observed / interpolated / regression / missing) over the span.
+
+    Series that are not preparation targets are never filled: their days are observed or
+    missing, inside the observed span and the stored window.
+    """
     spec = context.catalog.by_alias(alias)
+    config = context.catalog.preparation
+    if config is None or alias not in config.aliases:
+        values = _cut(_daily_values(context, spec), context.store.read_window()).dropna()
+        if values.empty:
+            return pd.Series(dtype=object, index=pd.DatetimeIndex([], name="date"))
+        calendar = pd.date_range(values.index.min(), values.index.max(), freq="D", name="date")
+        observed = pd.Series(OBSERVED, index=values.index, dtype=object)
+        return observed.reindex(calendar).fillna(MISSING)
     prepared = context.store.read_prepared([spec.series_id])
     if prepared.empty:
         return pd.Series(dtype=object, index=pd.DatetimeIndex([], name="date"))
@@ -189,6 +254,43 @@ def view_frame(
     return pd.DataFrame(columns)
 
 
+def prepared_view_frame(
+    context: AppContext, specs: list[SeriesSpec], start: str | None, end: str | None
+) -> pd.DataFrame:
+    """Frame for the chart viewer: only the prepared window, temperatures prepared.
+
+    Empty if nothing has been prepared. ``start``/``end`` are clamped to the window.
+    """
+    window = context.store.read_window()
+    if window is None:
+        return pd.DataFrame()
+    first = max(pd.Timestamp(start), window[0]) if start else window[0]
+    last = min(pd.Timestamp(end), window[1]) if end else window[1]
+    if first > last:
+        return pd.DataFrame()
+    frame = forcing_frame(
+        context, specs, f"{first:%Y-%m-%d}", f"{last:%Y-%m-%d}", use_prepared=True
+    )
+    config = context.catalog.preparation
+    if config is not None:
+        # Filled days have no original quality code, so the raw one would mislabel them.
+        frame = frame.drop(
+            columns=[f"{alias}_quality" for alias in config.aliases], errors="ignore"
+        )
+    return frame
+
+
+def _blank_outside_span(yearly: pd.DataFrame, frame: pd.DataFrame, aliases: list[str]) -> None:
+    """Set years before the first / after the last value of each column to NaN (in place)."""
+    for alias in aliases:
+        first, last = frame[alias].first_valid_index(), frame[alias].last_valid_index()
+        if first is None:
+            yearly[alias] = float("nan")
+            continue
+        outside = (yearly.index.year < first.year) | (yearly.index.year > last.year)
+        yearly.loc[outside, alias] = float("nan")
+
+
 def coverage_tables(context: AppContext) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(summary per series, yearly completeness inside each series' observed span)."""
     specs = list(context.catalog.series)
@@ -198,14 +300,29 @@ def coverage_tables(context: AppContext) -> tuple[pd.DataFrame, pd.DataFrame]:
     aliases = [spec.alias for spec in specs]
     summary = summarize(frame, aliases)
     yearly = completeness(frame, aliases, "YS")
-    for spec in specs:  # blank out years before the first / after the last value
-        span = frame[spec.alias].first_valid_index(), frame[spec.alias].last_valid_index()
-        if span[0] is None:
-            yearly[spec.alias] = float("nan")
-            continue
-        outside = (yearly.index.year < span[0].year) | (yearly.index.year > span[1].year)
-        yearly.loc[outside, spec.alias] = float("nan")
+    _blank_outside_span(yearly, frame, aliases)
     return summary, yearly
+
+
+def windowed_coverage(context: AppContext) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(frame, yearly completeness) of the data kept for preparation.
+
+    Raw columns are cut to the window; temperature targets carry the prepared values
+    (filled days included). Empty frames when nothing has been prepared yet.
+    """
+    window = context.store.read_window()
+    if window is None:
+        return pd.DataFrame(), pd.DataFrame()
+    specs = list(context.catalog.series)
+    frame = forcing_frame(
+        context, specs, f"{window[0]:%Y-%m-%d}", f"{window[1]:%Y-%m-%d}", use_prepared=True
+    )
+    if frame.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    aliases = [spec.alias for spec in specs]
+    yearly = completeness(frame, aliases, "YS")
+    _blank_outside_span(yearly, frame, aliases)
+    return frame, yearly
 
 
 @dataclass
@@ -246,10 +363,19 @@ def default_snow_period(context: AppContext) -> tuple[str, str, str]:
         watermarks = [table.at[a, "watermark"] for a in aliases if a in table.index]
         if watermarks and all(pd.notna(w) for w in watermarks):
             end_limit = min(pd.Timestamp(w) for w in watermarks)
+    window = context.store.read_window()
+    if window is not None:
+        end_limit = min(end_limit, window[1])
     year = (
         end_limit.year if end_limit >= pd.Timestamp(end_limit.year, 8, 31) else end_limit.year - 1
     )
-    return (f"{year - 1}-05-01", f"{year - 1}-09-01", f"{year}-08-31")
+    warmup = pd.Timestamp(year - 1, 5, 1)
+    display_start, display_end = pd.Timestamp(year - 1, 9, 1), pd.Timestamp(year, 8, 31)
+    if window is not None:
+        warmup = max(warmup, window[0])
+        display_start = max(display_start, warmup)
+        display_end = min(display_end, window[1])
+    return (f"{warmup:%Y-%m-%d}", f"{display_start:%Y-%m-%d}", f"{display_end:%Y-%m-%d}")
 
 
 def _forcing_provenance(
@@ -288,6 +414,21 @@ def run_snow_model(context: AppContext, request: SnowRequest) -> SnowOutcome:
         zone.name: context.catalog.by_alias(zone.temperature).display_label for zone in zone_configs
     }
     notices: list[str] = []
+
+    window = context.store.read_window()
+    if window is not None and (
+        pd.Timestamp(request.warmup_start) < window[0]
+        or pd.Timestamp(request.display_end) > window[1]
+    ):
+        return SnowOutcome(
+            None,
+            None,
+            labels,
+            error=(
+                f"Zeitraum außerhalb der Datenaufbereitung: erlaubt ist {window[0]:%Y-%m-%d} "
+                f"bis {window[1]:%Y-%m-%d} (Warm-up-Beginn bis Anzeige-Ende)."
+            ),
+        )
 
     weights = [max(float(request.zone_weights.get(zone.name, 0.0)), 0.0) for zone in zone_configs]
     if sum(weights) <= 0:
