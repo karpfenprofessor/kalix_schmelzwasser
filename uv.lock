@@ -270,7 +270,7 @@ wheels = [
 ]
 
 [[package]]
-name = "kalix-schmelzwasser"
+name = "kalix-smelt-predictor"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [

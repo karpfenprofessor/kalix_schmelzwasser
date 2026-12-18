@@ -3,7 +3,7 @@ requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kalix-schmelzwasser"
+name = "kalix-smelt-predictor"
 version = "0.2.0"
 description = "Local weather and hydrology time-series app: API sync, DuckDB storage, Dash viewer, snow model."
 readme = "README.md"
