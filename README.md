@@ -1,187 +1,182 @@
-# Kalix Schmelzwasser
+# Kalix Smelt Predictor
 
-Lokale Anwendung für Wetter- und Abflusszeitreihen im Kalixälven-Einzugsgebiet:
-Daten werden über austauschbare Provider (derzeit **SMHI Open Data**) inkrementell
-abgerufen, mit Originalwerten und Qualitätscodes in **DuckDB** gespeichert und in
-einer **Dash/Plotly**-Oberfläche angezeigt. Ein unkalibriertes Gradtag-Schneemodell
-(SWE) lässt sich interaktiv mit Parametern und Szenarien rechnen.
+Local application for weather and discharge time series in the Kalix river catchment:
+data is fetched incrementally through pluggable providers (currently **SMHI Open Data**),
+stored in **DuckDB** with original values and quality codes, and shown in a
+**Dash/Plotly** interface. An uncalibrated degree-day snow model (SWE) can be run
+interactively with parameters and scenarios.
 
-## Schnellstart (PowerShell, Projektwurzel)
+## Quick start (PowerShell, project root)
 
 ```powershell
 .\.tools\uv.exe sync --locked
-.\.tools\uv.exe run kalix init      # Datenbank anlegen, Serien aus config/catalog.toml registrieren
-.\.tools\uv.exe run kalix sync      # Erstsync: komplette Historie (~61.000 Tageswerte)
+.\.tools\uv.exe run kalix init      # create the database, register series from config/catalog.toml
+.\.tools\uv.exe run kalix sync      # first sync: full history (~61,000 daily values)
 .\.tools\uv.exe run kalix app       # http://127.0.0.1:8050
 ```
 
-Ist `uv` im `PATH`, kann es `.\.tools\uv.exe` ersetzen.
+If `uv` is on the `PATH`, it can replace `.\.tools\uv.exe`.
 
-| Befehl | Zweck |
+| Command | Purpose |
 | --- | --- |
-| `kalix sync [--series a,b] [--archive]` | Neue Daten holen; `--archive` lädt das geprüfte Archiv erneut |
-| `kalix status` | Abdeckung, Sync-Stand, letzte Abrufe |
-| `kalix prepare` | Temperaturreihen neu aufbereiten (läuft nach `sync` automatisch) |
-| `kalix reparse` | Archivierte Rohdaten erneut einlesen (z. B. nach Parser-Fix) |
-| `kalix export out.csv\|out.parquet [--series …] [--start …] [--end …]` | Breite Tagestabelle exportieren |
-| `kalix app [--port 8050]` | Weboberfläche |
+| `kalix sync [--series a,b] [--archive]` | Fetch new data; `--archive` reloads the checked archive |
+| `kalix status` | Coverage, sync state, latest fetches |
+| `kalix prepare` | Re-prepare the temperature series (runs automatically after `sync`) |
+| `kalix reparse` | Re-read archived raw data (e.g. after a parser fix) |
+| `kalix export out.csv\|out.parquet [--series …] [--start …] [--end …]` | Export a wide daily table |
+| `kalix app [--port 8050]` | Web interface |
 
-DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet die CLI
-„Database … is in use“. Synchronisieren geht dann über die Seite **Daten & Sync**.
+DuckDB allows only one writing process: while the app is running, the CLI reports
+"Database … is in use". Syncing is then done from the **Data & Sync** page.
 
-## Oberfläche
+## Interface
 
-- **Chart Viewer** – Serien und Zeitraum wählen, dazu Winter-Voreinstellungen (jeweils
-  1. Oktober bis 31. Juli des Folgejahres: der laufende bzw. kommende Winter und die fünf davor).
-  Pro Einheit ein Diagramm; Lücken bleiben als Unterbrechung sichtbar; der
-  Originalqualitätscode steht im Tooltip. Gezeigt werden nur aufbereitete Daten (Zeitraum und
-  aufbereitete Temperaturen der Datenaufbereitung); der Knopf „Gesamter aufbereiteter Zeitraum“
-  setzt den Zeitraum auf das gespeicherte Fenster.
-- **Datenaufbereitung** – Lücken der Temperaturreihen: Quelle je Tag als Kalender, Lückenliste
-  mit Ergebnis, Höhenoffset-Modell (Koeffizienten, Offsetkurve, Restabweichung), Holdout-Fehler.
-  „Neu aufbereiten“ rechnet neu.
-- **SWE-Modell** – Warm-up, Anzeigezeitraum, Zonengewichte, Gradtagfaktor,
-  Phasenschwellen, Szenarioraster und Temperaturquelle (aufbereitet / Rohdaten) einstellen. Ergebnis: zentraler Verlauf,
-  Szenario-Spannweite, Zonen-SWE und Abfluss; Download als CSV und JSON (Metadaten).
-- **Daten & Sync** – Stationen (Koordinaten, Höhe, Messhöhe, Betreiber, Stationsnetz,
-  Aktivstatus, Beobachtungszeitraum, Einzugsgebiet) als Tabelle und Karte (OpenStreetMap,
-  benötigt Internet; Farbe je Kategorie: Wetter, Abfluss, gemischt), Serien mit Abdeckung und Lücken, jährliche Vollständigkeit,
-  Abruf-Historie, Sync-Button.
+- **Chart Viewer** – choose series and period, plus winter presets (each 1 September to
+  31 July of the following year: the current or upcoming winter and the five before it).
+  One chart per unit; gaps stay visible as breaks; the original quality code is shown in
+  the tooltip. Only prepared data is shown (period and prepared temperatures from the data
+  preparation); the "Full prepared period" button sets the period to the stored window.
+- **Data preparation** – gaps in the temperature series: source per day as a calendar, gap
+  list with outcome, height-offset model (coefficients, offset curve, residual deviation),
+  holdout error. "Prepare" recomputes.
+- **SWE model** – set warm-up, display period, zone weights, degree-day factor, phase
+  thresholds, scenario grid and temperature source (prepared / raw data). Result: central
+  curve, scenario range, per-zone SWE and discharge; download as CSV and JSON (metadata).
+- **Data & Sync** – stations (coordinates, elevation, measuring height, operator, station
+  network, active status, observation period, catchment) as a table and map (OpenStreetMap,
+  requires internet; color per category: weather, discharge, mixed), series with coverage
+  and gaps, yearly completeness, fetch history, sync button.
 
-## Architektur
+## Architecture
 
 ```
 src/kalix/
-  core/        Domänenmodell (SeriesSpec, Station, Observation-Schema, Qualitätsklassen), Konfiguration
-  providers/   DataProvider-Protocol + Registry; smhi/ (HTTP-Client, CSV-Parser, Parameterkatalog)
-  storage/     TimeSeriesStore (DuckDB, schema.sql), RawArchive (Rohdaten, content-addressed)
-  sync/        SyncService (inkrementell, idempotent, transaktional)
-  analysis/    snow, snow_scenarios, forcing, coverage, resample – nur pandas, keine I/O
-  services.py  Anwendungsfälle für App/CLI (Store lesen + Analyse)
-  app/         Dash-Seiten; figures.py = reine Plotly-Builder
-  cli.py       Konsolenbefehl `kalix`
-config/catalog.toml   Serien (provider, station, parameter, alias) und Standard-Schneemodell
-data/                 kalix.duckdb und raw/<provider>/<sha256>.csv (nicht versioniert)
+  core/        domain model (SeriesSpec, Station, observation schema, quality classes), configuration
+  providers/   DataProvider protocol + registry; smhi/ (HTTP client, CSV parser, parameter catalog)
+  storage/     TimeSeriesStore (DuckDB, schema.sql), RawArchive (raw data, content-addressed)
+  sync/        SyncService (incremental, idempotent, transactional)
+  analysis/    snow, snow_scenarios, forcing, coverage, resample – pandas only, no I/O
+  services.py  use cases for app/CLI (read store + analysis)
+  app/         Dash pages; figures.py = pure Plotly builders
+  cli.py       console command `kalix`
+config/catalog.toml   series (provider, station, parameter, alias) and default snow model
+data/                 kalix.duckdb and raw/<provider>/<sha256>.csv (not versioned)
 ```
 
-### Datenmodell
+### Data model
 
-Jede Serie hat die ID `provider:station:parameter` und einen `alias`, der als
-Spaltenname dient. Kanonische Parameter: `air_temperature_daily_mean` (°C),
+Each series has the ID `provider:station:parameter` and an `alias` that serves as the
+column name. Canonical parameters: `air_temperature_daily_mean` (°C),
 `precipitation_daily_sum` (mm), `discharge_daily_mean` (m³/s).
 
-`observations` speichert pro Serie und Tageslabel: Wert (NULL, wenn die Quelle keinen
-liefert), Originalqualitätscode, normalisierte Klasse (`verified`/`suspect`/
-`unverified`/`unknown`), UTC-Messfenster (falls vorhanden), Priorität und Ingest-ID.
-`TimeSeriesStore.read_frame()` liefert eine breite Tabelle auf lückenlosem
-Tageskalender mit `<alias>`, `<alias>_quality` und `<alias>_missing`.
+`observations` stores, per series and day label: the value (NULL if the source provides
+none), the original quality code, the normalized class (`verified`/`suspect`/
+`unverified`/`unknown`), the UTC measurement window (if available), the priority and the
+ingest ID. `TimeSeriesStore.read_frame()` returns a wide table on a gapless daily
+calendar with `<alias>`, `<alias>_quality` and `<alias>_missing`.
 
-Gespeichert wird ohne Interpolation, Null-Auffüllung oder Qualitätsfilter. Die
-Tagesfenster sind nicht synchron (Temperatur endet 00 UTC, Niederschlag 06 UTC,
-Abfluss: Datum in schwedischer Lokalzeit).
+Data is stored without interpolation, zero-filling or quality filtering. The daily
+windows are not synchronous (temperature ends at 00 UTC, precipitation at 06 UTC,
+discharge: date in Swedish local time).
 
-### Synchronisierung
+### Synchronization
 
-1. Payload laden, SHA-256 bilden; unverändert gegenüber dem letzten erfolgreichen
-   Abruf derselben URL → nichts tun.
-2. Rohdaten unverändert unter `data/raw/` ablegen.
-3. Parsen und in **einer Transaktion** upserten. Eine Lieferung ersetzt einen Wert
-   nur bei mindestens gleicher Priorität (`corrected-archive` 20 >
-   `latest-months` 10); ersetzte Werte landen in `observation_revisions`.
-   Fehler → Rollback, Eintrag `failed` in `ingests`.
-4. SMHI metobs: Erstsync und alle `archive_refresh_days` (Standard 30)
-   `corrected-archive` + `latest-months`, sonst nur `latest-months`. SMHI hydroobs
-   bietet nur `corrected-archive` (reicht bis gestern) und wird jedes Mal geladen.
+1. Download the payload and compute its SHA-256; unchanged compared with the last
+   successful fetch of the same URL → do nothing.
+2. Store the raw data unchanged under `data/raw/`.
+3. Parse and upsert in **one transaction**. A delivery replaces a value only at equal or
+   higher priority (`corrected-archive` 20 > `latest-months` 10); replaced values end up
+   in `observation_revisions`. Error → rollback, entry `failed` in `ingests`.
+4. SMHI metobs: the first sync and every `archive_refresh_days` (default 30) fetch
+   `corrected-archive` + `latest-months`, otherwise only `latest-months`. SMHI hydroobs
+   offers only `corrected-archive` (reaches up to yesterday) and is fetched every time.
 
-### Stationsdaten
+### Station data
 
-Die Stationsinformationen kommen aus zwei Quellen, die sich nicht überschreiben:
+Station information comes from two sources that do not overwrite each other:
 
-- **Datendatei** (CSV-Kopf bei jedem Datenabruf): Name, Breite/Länge, Höhe über dem
-  Meer, Messhöhe über dem Boden (nur metobs), Positionshistorie (`station_periods`).
-- **Stationsbeschreibung** (`…/station/<id>.json`, bei jedem Sync ein zusätzlicher
-  kleiner Abruf je Serie): Betreiber, Stationsnetz (`CORE`/`ADDITIONAL`), Aktivstatus,
-  Beobachtungszeitraum und – nur hydroobs – Einzugsgebiet, Fläche (km²), Region.
+- **Data file** (CSV header on every data fetch): name, latitude/longitude, elevation
+  above sea level, measuring height above ground (metobs only), position history
+  (`station_periods`).
+- **Station description** (`…/station/<id>.json`, one additional small request per series
+  on every sync): operator, station network (`CORE`/`ADDITIONAL`), active status,
+  observation period and – hydroobs only – catchment, area (km²), region.
 
-Schlägt die Beschreibung fehl, bleiben die Daten vollständig gespeichert; im Sync-Protokoll
-steht dann ein „Hinweis“. Null-Felder der Antwort überschreiben keine gespeicherten Werte.
-Die Beschreibung gilt je Station; metobs-Stationen mit zwei Parametern werden zweimal
-abgefragt, der jeweils letzte Abruf gewinnt.
+If the description fails, the data is still stored completely; the sync log then shows a
+"note". Null fields in the response do not overwrite stored values. The description is
+per station; metobs stations with two parameters are queried twice, the last fetch wins.
 
-Die Schema-Version ist 2. Bestehende Datenbanken werden beim Öffnen automatisch ergänzt.
+The schema version is 2. Existing databases are upgraded automatically when opened.
 
-### Neuen Provider hinzufügen
+### Adding a new provider
 
-1. Klasse mit `name`, `describe_series`, `list_stations`, `fetch` (liefert
-   `RawPayload` mit Priorität) und `parse` (liefert `ParsedBatch` mit den Spalten aus
-   `kalix.core.models.OBSERVATION_COLUMNS`) implementieren.
-2. In `kalix/providers/__init__.py` mit `register_provider()` registrieren.
-3. Serien in `config/catalog.toml` mit `provider = "<name>"` eintragen.
+1. Implement a class with `name`, `describe_series`, `list_stations`, `fetch` (returns
+   `RawPayload` with priority) and `parse` (returns `ParsedBatch` with the columns from
+   `kalix.core.models.OBSERVATION_COLUMNS`).
+2. Register it in `kalix/providers/__init__.py` with `register_provider()`.
+3. Add series to `config/catalog.toml` with `provider = "<name>"`.
 
-Neue Parameter werden in `kalix.core.models.PARAMETERS` definiert.
+New parameters are defined in `kalix.core.models.PARAMETERS`.
 
-### Datenaufbereitung
+### Data preparation
 
-Beobachtungen werden nie verändert. Die Tab „Datenaufbereitung“ und `kalix prepare`
-erzeugen daraus eine abgeleitete Tabelle `prepared_observations` mit Quelle je Tag
-(`observed`, `interpolated`, `regression`) und, bei `regression`, Donor und Restabweichung.
-Für die beiden Temperaturreihen gilt (Konfiguration `[preparation]` in
-`config/catalog.toml`), in dieser Reihenfolge:
+Observations are never modified. The "Data preparation" tab and `kalix prepare` derive a
+table `prepared_observations` from them, with the source per day
+(`observed`, `interpolated`, `regression`) and, for `regression`, donor and residual
+deviation. For the two temperature series the following applies (configuration
+`[preparation]` in `config/catalog.toml`), in this order:
 
-1. **Donor-Modell** (die andere Temperaturstation, keine neuen Stationen): an jedem Tag,
-   an dem die Reihe fehlt und der Donor einen *beobachteten* Wert hat – unabhängig von der
-   Lückenlänge –, gilt `Ziel = Donor + Offset(Tag im Jahr) + γ · Donor`. Der Höhenoffset
-   wird aus allen gemeinsamen Tagen als glatte Jahreskurve (zwei Harmonische, kein
-   Monatssprung) gelernt; γ erlaubt eine Abhängigkeit von der Donortemperatur
-   (Inversionen). Voraussetzung sind mindestens 60 gemeinsame Tage, es gibt kein
-   R²-Kriterium. Die Restabweichung ist die Unsicherheit, die Güte zeigt der Holdout.
-   Aufgefüllt wird die Vereinigung der beobachteten Spannen beider Stationen, also auch
-   vor dem ersten und nach dem letzten eigenen Wert. Ergänzte Donorwerte werden nie als
-   Eingabe weiterverwendet.
-2. **Interpolation** über Tage, an denen beide Stationen fehlen. Stützstellen sind
-   beobachtete und per Donor-Modell ergänzte Tage; nur Lücken von höchstens 3 Tagen
+1. **Donor model** (the other temperature station, no new stations): on every day on which
+   the series is missing and the donor has an *observed* value – regardless of gap
+   length – `target = donor + offset(day of year) + γ · donor` applies. The height offset
+   is learned from all common days as a smooth annual curve (two harmonics, no monthly
+   step); γ allows a dependence on the donor temperature (inversions). At least 60 common
+   days are required; there is no R² criterion. The residual deviation is the uncertainty;
+   the holdout shows the quality. The union of the observed spans of both stations is
+   filled, i.e. also before the first and after the last own value. Filled donor values are
+   never reused as input.
+2. **Interpolation** over days on which both stations are missing. Anchors are observed
+   days and days filled by the donor model; only gaps of at most 3 days
    (`max_interp_days`).
-3. Sonst bleibt der Tag offen.
+3. Otherwise the day stays open.
 
-Der Zeitraum wird oben in der Tab gewählt (Von–Bis, Standard: gemeinsame Überlappung
-aller Reihen) und beim Drücken von „Aufbereiten“ gespeichert (Tabelle
-`preparation_window`). Es gibt einen globalen Zeitraum für alle Reihen. Modell und
-Holdout verwenden nur Daten innerhalb des Zeitraums; Tage außerhalb fehlen in
-`prepared_observations`. Die Rohdaten bleiben unverändert. Der gespeicherte Zeitraum gilt
-auch für `kalix prepare` (optional `--from`/`--to`), den Sync und das SWE-Modell, das
-Zeiträume außerhalb ablehnt. Die Tab zeigt die aktuellen Daten und die aufbereiteten Daten
-als jährliche Vollständigkeit (alle Reihen; nur Temperaturen werden ergänzt). Ein Klick
-auf ein Jahr unter 100 % öffnet ein Fenster mit den Lücken dieser Reihe (mindestens ein
-Monat Umfeld) und beiden Temperaturstationen – in beiden Heatmaps, vor und nach der
-Aufbereitung.
+The period is chosen at the top of the tab (from–to, default: common overlap of all
+series) and stored when "Prepare" is pressed (table `preparation_window`). There is one
+global period for all series. Model and holdout use only data inside the period; days
+outside are missing in `prepared_observations`. The raw data stays unchanged. The stored
+period also applies to `kalix prepare` (optionally `--from`/`--to`), the sync and the SWE
+model, which rejects periods outside it. The tab shows the current data and the prepared
+data as yearly completeness (all series; only temperatures are filled). Clicking a year
+below 100 % opens a window with the gaps of that series (at least one month of
+surroundings) and both temperature stations – in both heatmaps, before and after
+preparation.
 
-Niederschlag wird nicht aufbereitet. Qualitätscodes spielen keine Rolle: jeder
-gespeicherte Messwert wird verwendet. Die Aufbereitung wird nach jedem erfolgreichen
-Sync neu berechnet. Die Güte des Donor-Modells wird per Leave-one-year-out (Holdout)
-geschätzt: Bias und RMSE je Reihe stehen in der Übersicht.
+Precipitation is not prepared. Quality codes play no role: every stored measurement is
+used. The preparation is recomputed after every successful sync. The quality of the donor
+model is estimated by leave-one-year-out (holdout): bias and RMSE per series are shown in
+the overview.
 
-Das SWE-Modell verwendet die aufbereiteten Temperaturen standardmäßig; „Rohdaten“
-schaltet zurück. Niederschlag und Abfluss bleiben unverändert.
+The SWE model uses the prepared temperatures by default; "Raw data" switches back.
+Precipitation and discharge stay unchanged.
 
-## SWE-Modell
+## SWE model
 
-Jede Zone (Temperaturreihe + Gewicht) hat einen eigenen Schneespeicher; alle Zonen
-erhalten den Niederschlag von Nikkaluokta. Schneeanteil linear zwischen −1 °C
-(alles Schnee) und +1 °C (alles Regen); Schmelze = Gradtagfaktor × (T − 0 °C),
-begrenzt auf den verfügbaren Schnee. Das Szenarioraster kombiniert Faktoren 2/3/5
-mit Gewichten 0,75/0,25 … 0,25/0,75. Ob der Warm-up reicht, wird geprüft:
-Startzustände 0 und 1000 mm müssen vor Anzeigebeginn übereinstimmen. Fehlende
-Antriebsdaten werden mit genauen Lücken gemeldet, nie aufgefüllt.
+Each zone (temperature series + weight) has its own snow store; all zones receive the
+precipitation from Nikkaluokta. The snow fraction is linear between −1 °C (all snow) and
++1 °C (all rain); melt = degree-day factor × (T − 0 °C), limited to the available snow.
+The scenario grid combines factors 2/3/5 with weights 0.75/0.25 … 0.25/0.75. Whether the
+warm-up is sufficient is checked: initial states 0 and 1000 mm must agree before the
+display start. Missing forcing data is reported with exact gaps, never filled.
 
-Die Gewichte sind Annahmen, keine gemessenen Flächenanteile; die Spannweite ist
-kein Konfidenzintervall. Nicht modelliert: Wasserrückhalt im Schnee, Wiedergefrieren,
-Sublimation, Gletscher und Abflusskonzentration.
+The weights are assumptions, not measured area fractions; the range is not a confidence
+interval. Not modeled: water retention in snow, refreezing, sublimation, glaciers and
+runoff concentration.
 
 ## Checks
 
 ```powershell
-.\.tools\uv.exe run pytest              # offline, mit aufgezeichneten SMHI-Antworten
-.\.tools\uv.exe run pytest -m network   # Live-Test gegen SMHI Open Data
+.\.tools\uv.exe run pytest              # offline, with recorded SMHI responses
+.\.tools\uv.exe run pytest -m network   # live test against SMHI Open Data
 .\.tools\uv.exe run ruff check .
 .\.tools\uv.exe run ruff format --check .
 ```

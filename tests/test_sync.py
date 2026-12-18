@@ -133,5 +133,5 @@ def test_failing_station_description_is_a_note_not_a_failure(service, served):
     report = service.sync([TEMP])[0]
     assert report.ok  # observations still ingested
     assert report.inserted > 0
-    assert any("Stationsdaten nicht aktualisiert" in note for note in report.notes)
-    assert "Hinweis" in report.summary()
+    assert any("Station data not updated" in note for note in report.notes)
+    assert "note" in report.summary()

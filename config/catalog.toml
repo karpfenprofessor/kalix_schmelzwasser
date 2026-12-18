@@ -8,28 +8,28 @@ provider = "smhi"
 station = "179960"
 parameter = "air_temperature_daily_mean"
 alias = "nikkaluokta_temperature_c"
-label = "Nikkaluokta A – Temperatur"
+label = "Nikkaluokta A – Temperature"
 
 [[series]]
 provider = "smhi"
 station = "178970"
 parameter = "air_temperature_daily_mean"
 alias = "tarfala_temperature_c"
-label = "Tarfala A – Temperatur"
+label = "Tarfala A – Temperature"
 
 [[series]]
 provider = "smhi"
 station = "179960"
 parameter = "precipitation_daily_sum"
 alias = "nikkaluokta_precipitation_mm"
-label = "Nikkaluokta A – Niederschlag"
+label = "Nikkaluokta A – Precipitation"
 
 [[series]]
 provider = "smhi"
 station = "1456"
 parameter = "discharge_daily_mean"
 alias = "kaalasjarvi_discharge_m3_s"
-label = "Kaalasjärvi – Abfluss"
+label = "Kaalasjärvi – Discharge"
 
 # Gap filling for temperature series (see README, "Datenaufbereitung"). Every day
 # the donor station has a value is filled with the donor value plus the learned

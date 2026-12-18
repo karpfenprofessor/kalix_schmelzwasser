@@ -31,7 +31,7 @@ def _number(value, decimals: int) -> str:
 
 
 def _yes_no(value) -> str:
-    return "" if value is None or pd.isna(value) else ("Ja" if value else "Nein")
+    return "" if value is None or pd.isna(value) else ("Yes" if value else "No")
 
 
 def _optional(value):
@@ -85,18 +85,18 @@ def station_rows(records: list[dict]) -> list[dict]:
         {
             "Station": record["name"],
             "ID": record["station_id"],
-            "Breite": _number(record["latitude"], 4),
-            "Länge": _number(record["longitude"], 4),
-            "Höhe (m ü. M.)": _number(record["elevation_m"], 1),
-            "Messhöhe (m)": _number(record["measuring_height_m"], 1),
-            "Betreiber": record["owner"],
-            "Stationsnetz": record["network"],
-            "Aktiv": _yes_no(record["active"]),
-            "Von": _date(record["first_observation"]),
-            "Bis": _date(record["last_observation"]),
-            "Einzugsgebiet": record["catchment_name"],
-            "Fläche (km²)": _number(record["catchment_area_km2"], 1),
-            "Parameter": record["parameters"],
+            "Latitude": _number(record["latitude"], 4),
+            "Longitude": _number(record["longitude"], 4),
+            "Elevation (m a.s.l.)": _number(record["elevation_m"], 1),
+            "Measuring height (m)": _number(record["measuring_height_m"], 1),
+            "Operator": record["owner"],
+            "Network": record["network"],
+            "Active": _yes_no(record["active"]),
+            "From": _date(record["first_observation"]),
+            "To": _date(record["last_observation"]),
+            "Catchment": record["catchment_name"],
+            "Area (km²)": _number(record["catchment_area_km2"], 1),
+            "Parameters": record["parameters"],
         }
         for record in records
     ]
@@ -117,17 +117,17 @@ def series_rows(context: AppContext) -> list[dict]:
         info = gaps.loc[alias].to_dict() if alias in gaps.index else {}
         rows.append(
             {
-                "Reihe": record["label"],
+                "Series": record["label"],
                 "Station": _text(record["station_name"]) or record["station_id"],
-                "Einheit": record["unit"],
-                "Von": _date(record["first_date"]),
-                "Bis": _date(record["last_date"]),
-                "Werte": _int(record["values"]),
-                "Fehltage": _int(info.get("missing_days")),
-                "Lücken": _int(info.get("gaps")),
-                "Letzter Voll-Sync": _datetime(record["last_full_sync"]),
-                "Letzte Prüfung": _datetime(record["last_checked"]),
-                "Fehler": _text(record["last_error"]),
+                "Unit": record["unit"],
+                "From": _date(record["first_date"]),
+                "To": _date(record["last_date"]),
+                "Values": _int(record["values"]),
+                "Missing days": _int(info.get("missing_days")),
+                "Gaps": _int(info.get("gaps")),
+                "Last full sync": _datetime(record["last_full_sync"]),
+                "Last checked": _datetime(record["last_checked"]),
+                "Error": _text(record["last_error"]),
             }
         )
     return rows
@@ -138,15 +138,15 @@ def ingest_rows(context: AppContext, limit: int = 30) -> list[dict]:
     return [
         {
             "ID": int(row["ingest_id"]),
-            "Reihe": row["series_id"],
-            "Periode": row["period"],
-            "Abgerufen (UTC)": _datetime(row["fetched_at"]),
+            "Series": row["series_id"],
+            "Period": row["period"],
+            "Fetched (UTC)": _datetime(row["fetched_at"]),
             "Status": row["status"],
-            "Neu": int(row["inserted"]),
-            "Geändert": int(row["updated"]),
-            "Unverändert": int(row["unchanged"]),
+            "New": int(row["inserted"]),
+            "Changed": int(row["updated"]),
+            "Unchanged": int(row["unchanged"]),
             "SHA-256": str(row["sha256"])[:12],
-            "Fehler": _text(row["error"]),
+            "Error": _text(row["error"]),
         }
         for row in history.to_dict("records")
     ]
@@ -154,7 +154,7 @@ def ingest_rows(context: AppContext, limit: int = 30) -> list[dict]:
 
 def html_table(rows: list[dict]) -> html.Div:
     if not rows:
-        return html.Div("Keine Einträge.", className="hint")
+        return html.Div("No entries.", className="hint")
     columns = list(rows[0])
     return html.Div(
         className="table-wrap",
@@ -174,23 +174,23 @@ def layout(_context: AppContext) -> html.Div:
             html.Div(
                 className="row",
                 children=[
-                    html.Button("Jetzt synchronisieren", id="data-sync", className="primary"),
+                    html.Button("Sync now", id="data-sync", className="primary"),
                     dcc.Checklist(
                         id="data-archive",
-                        options=[{"label": "Geprüftes Archiv neu laden", "value": "archive"}],
+                        options=[{"label": "Reload checked archive", "value": "archive"}],
                         value=[],
                     ),
                 ],
             ),
             dcc.Loading(html.Pre(id="data-sync-output", className="log")),
-            html.H3("Stationen"),
+            html.H3("Stations"),
             html.Div(id="data-stations"),
             dcc.Graph(id="data-stations-map"),
-            html.H3("Zeitreihen"),
+            html.H3("Time series"),
             html.Div(id="data-series"),
-            html.H3("Jährliche Vollständigkeit"),
+            html.H3("Yearly completeness"),
             dcc.Graph(id="data-coverage"),
-            html.H3("Abruf-Historie"),
+            html.H3("Fetch history"),
             html.Div(id="data-ingests"),
             dcc.Store(id="data-refresh", data=0),
         ],
@@ -202,8 +202,8 @@ def run_sync(context: AppContext, archive: bool) -> str:
     lines = [report.summary() for report in reports]
     inserted = sum(report.inserted for report in reports)
     updated = sum(report.updated for report in reports)
-    lines.append(f"Gesamt: {inserted} neu, {updated} geändert.")
-    lines += [f"Aufbereitet: {item.summary()}" for item in prepared]
+    lines.append(f"Total: {inserted} new, {updated} changed.")
+    lines += [f"Prepared: {item.summary()}" for item in prepared]
     return "\n".join(lines)
 
 

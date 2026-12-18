@@ -57,7 +57,7 @@ class SeriesReport:
             f"{self.series_id} [{self.mode.value}]: {self.inserted} inserted, "
             f"{self.updated} updated; " + "; ".join(parts)
         )
-        return text + "".join(f" (Hinweis: {note})" for note in self.notes)
+        return text + "".join(f" (note: {note})" for note in self.notes)
 
 
 class SyncService:
@@ -129,7 +129,7 @@ class SyncService:
         try:
             station = fetch_station(spec)
         except ProviderError as error:
-            report.notes.append(f"Stationsdaten nicht aktualisiert: {error}")
+            report.notes.append(f"Station data not updated: {error}")
             return
         self.store.update_station_details(station)
 

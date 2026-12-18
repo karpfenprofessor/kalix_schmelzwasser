@@ -34,12 +34,12 @@ PARAMETERS: dict[str, ParameterInfo] = {
     info.name: info
     for info in (
         ParameterInfo(
-            "air_temperature_daily_mean", "Lufttemperatur (Tagesmittel)", "°C", "mean", "weather"
+            "air_temperature_daily_mean", "Air temperature (daily mean)", "°C", "mean", "weather"
         ),
         ParameterInfo(
-            "precipitation_daily_sum", "Niederschlag (Tagessumme)", "mm", "sum", "weather"
+            "precipitation_daily_sum", "Precipitation (daily sum)", "mm", "sum", "weather"
         ),
-        ParameterInfo("discharge_daily_mean", "Abfluss (Tagesmittel)", "m³/s", "mean", "river"),
+        ParameterInfo("discharge_daily_mean", "Discharge (daily mean)", "m³/s", "mean", "river"),
     )
 }
 

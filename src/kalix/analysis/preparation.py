@@ -125,7 +125,7 @@ def fit_offset_model(pairs: pd.DataFrame, settings: PreparationSettings) -> Offs
             None,
             None,
             None,
-            f"{count} gemeinsame Tage, mindestens {settings.min_overlap_days} nötig",
+            f"{count} common days, at least {settings.min_overlap_days} required",
         )
     donor = pairs["donor"].to_numpy(dtype="float64")
     y = pairs["target"].to_numpy(dtype="float64") - donor
@@ -247,11 +247,11 @@ def gap_outcomes(source: pd.Series) -> pd.DataFrame:
         part = source.loc[gap.start : gap.end]
         counts = source_counts(part)
         if counts[MISSING] == 0:
-            outcome = "vollständig gefüllt"
+            outcome = "fully filled"
         elif counts[REGRESSION] + counts[INTERPOLATED] == 0:
-            outcome = "offen"
+            outcome = "open"
         else:
-            outcome = "teilweise gefüllt"
+            outcome = "partially filled"
         rows.append(
             {
                 "start": gap.start,

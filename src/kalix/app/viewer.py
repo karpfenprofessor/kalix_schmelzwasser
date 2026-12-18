@@ -28,7 +28,7 @@ def winter_presets(today: date | None = None, count: int = WINTERS) -> list[Wint
 
     A winter runs 1 Sep – 31 Jul. From August on, the winter starting that September is
     the current one; before August it is the winter that started last September.
-    Newest first; the current winter is labeled "(laufend)" while it is running.
+    Newest first; the current winter is labeled "(current)" while it is running.
     """
     today = today or date.today()
     current = today.year if (today.month, today.day) >= (8, 1) else today.year - 1
@@ -40,7 +40,7 @@ def winter_presets(today: date | None = None, count: int = WINTERS) -> list[Wint
         presets.append(
             WinterPreset(
                 label=f"Winter {start_year}/{str(end_year)[-2:]}"
-                + (" (laufend)" if running else ""),
+                + (" (current)" if running else ""),
                 start=start.isoformat(),
                 end=end.isoformat(),
             )
@@ -59,11 +59,8 @@ def full_range(context: AppContext) -> tuple[str, str] | None:
 def window_hint(context: AppContext) -> str:
     window = context.store.read_window()
     if window is None:
-        return "Noch nicht aufbereitet."
-    return (
-        "Angezeigt werden nur aufbereitete Daten "
-        f"(Zeitraum: {window[0]:%d.%m.%Y} – {window[1]:%d.%m.%Y})."
-    )
+        return "Not prepared yet."
+    return f"Only prepared data is shown (period: {window[0]:%Y-%m-%d} – {window[1]:%Y-%m-%d})."
 
 
 def layout(context: AppContext) -> html.Div:
@@ -76,14 +73,14 @@ def layout(context: AppContext) -> html.Div:
             html.Div(
                 className="controls",
                 children=[
-                    html.Label("Zeitreihen"),
+                    html.Label("Time series"),
                     dcc.Checklist(
                         id="viewer-series",
                         options=[{"label": s.display_label, "value": s.series_id} for s in specs],
                         value=[s.series_id for s in specs],
                         labelStyle={"display": "block"},
                     ),
-                    html.Label("Zeitraum"),
+                    html.Label("Period"),
                     dcc.DatePickerRange(
                         id="viewer-period",
                         start_date=window[0]
@@ -93,9 +90,7 @@ def layout(context: AppContext) -> html.Div:
                         display_format="YYYY-MM-DD",
                     ),
                     html.Div(window_hint(context), id="viewer-hint", className="hint"),
-                    html.Button(
-                        "Gesamter aufbereiteter Zeitraum", id="viewer-full-range", n_clicks=0
-                    ),
+                    html.Button("Full prepared period", id="viewer-full-range", n_clicks=0),
                     html.Div(
                         className="row",
                         children=[
@@ -111,7 +106,7 @@ def layout(context: AppContext) -> html.Div:
             ),
             html.Div(
                 className="output",
-                children=dcc.Loading(dcc.Graph(id="viewer-graph", figure=empty_figure("Lade…"))),
+                children=dcc.Loading(dcc.Graph(id="viewer-graph", figure=empty_figure("Loading…"))),
             ),
         ],
     )
@@ -124,15 +119,15 @@ def update_viewer(
     end: str | None,
 ):
     if not series_ids:
-        return empty_figure("Bitte mindestens eine Zeitreihe auswählen.")
+        return empty_figure("Please select at least one time series.")
     specs = [context.catalog.by_id(series_id) for series_id in series_ids]
     if context.store.read_window() is None:
         return empty_figure(
-            "Noch nicht aufbereitet – unter „Datenaufbereitung“ Zeitraum wählen und aufbereiten."
+            "Not prepared yet – choose a period under “Data preparation” and prepare."
         )
     frame = prepared_view_frame(context, specs, start, end)
     if frame.empty or frame[[spec.alias for spec in specs]].isna().all().all():
-        return empty_figure("Keine Daten im Zeitraum – ggf. unter „Daten & Sync“ synchronisieren.")
+        return empty_figure("No data in the period – sync under “Data & Sync” if needed.")
     views = [SeriesView(spec.alias, spec.display_label, spec.info.unit) for spec in specs]
     return timeseries_figure(frame, views)
 

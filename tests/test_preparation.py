@@ -73,7 +73,7 @@ def test_fit_needs_enough_common_days():
     target, donor = donor_and_target(years=1)
     fit = fit_offset_model(pairs_of(target, donor).iloc[:30], SETTINGS)
     assert not fit.fitted
-    assert "mindestens 60" in fit.reason
+    assert "at least 60" in fit.reason
     assert fit.as_dict()["intercept"] is None and fit.as_dict()["fitted"] is False
 
 
@@ -199,10 +199,10 @@ def test_gap_outcomes_describe_how_each_gap_was_filled():
     )
     outcomes = gap_outcomes(source)
     assert outcomes["outcome"].tolist() == [
-        "vollständig gefüllt",
-        "offen",
-        "vollständig gefüllt",
-        "teilweise gefüllt",
+        "fully filled",
+        "open",
+        "fully filled",
+        "partially filled",
     ]
     assert outcomes["days"].tolist() == [2, 2, 1, 3]
 

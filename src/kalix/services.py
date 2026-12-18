@@ -45,15 +45,15 @@ class PreparationReport:
 
     def summary(self) -> str:
         error = (
-            f", Holdout-RMSE {self.holdout_rmse:.2f} °C"
+            f", holdout RMSE {self.holdout_rmse:.2f} °C"
             if self.holdout_rmse is not None
-            else ", kein Holdout-Vergleich möglich"
+            else ", no holdout comparison possible"
         )
         return (
-            f"{self.alias} (Donor {self.donor_alias}): {self.observed_days} beobachtet, "
-            f"{self.interpolated_days} interpoliert, "
-            f"{self.regression_days} aus Donor modelliert, "
-            f"{self.missing_days} offen{error}"
+            f"{self.alias} (Donor {self.donor_alias}): {self.observed_days} observed, "
+            f"{self.interpolated_days} interpolated, "
+            f"{self.regression_days} modeled from donor, "
+            f"{self.missing_days} open{error}"
         )
 
 
@@ -119,9 +119,9 @@ def prepare_all(
         first = pd.Timestamp(start) if start is not None else (base[0] if base else None)
         last = pd.Timestamp(end) if end is not None else (base[1] if base else None)
         if first is None or last is None:
-            raise ValueError("Keine Daten vorhanden, Zeitraum kann nicht bestimmt werden.")
+            raise ValueError("No data available, the period cannot be determined.")
         if first > last:
-            raise ValueError("Der Beginn des Zeitraums liegt nach dem Ende.")
+            raise ValueError("The start of the period is after its end.")
         window = (first, last)
 
     computed = []
@@ -131,7 +131,7 @@ def prepare_all(
         target_values = _cut(_daily_values(context, target), window)
         donor_values = _cut(_daily_values(context, donor), window)
         if target_values.dropna().empty:
-            raise ValueError(f"{target.display_label}: keine Werte im gewählten Zeitraum.")
+            raise ValueError(f"{target.display_label}: no values in the chosen period.")
         computed.append((target, donor, prepare_temperature(target_values, donor_values, settings)))
 
     reports = []
@@ -457,8 +457,8 @@ def _forcing_provenance(
         if filled:
             label = context.catalog.by_alias(zone.temperature).display_label
             notices.append(
-                f"{label}: {counts[INTERPOLATED]} Tage interpoliert, "
-                f"{counts[REGRESSION]} Tage aus Donor modelliert (Warm-up bis Ende)."
+                f"{label}: {counts[INTERPOLATED]} days interpolated, "
+                f"{counts[REGRESSION]} days modeled from donor (warm-up to end)."
             )
     return {
         "temperature_source": "prepared" if sources else "observed",
@@ -487,8 +487,8 @@ def run_snow_model(context: AppContext, request: SnowRequest) -> SnowOutcome:
             None,
             labels,
             error=(
-                f"Zeitraum außerhalb der Datenaufbereitung: erlaubt ist {window[0]:%Y-%m-%d} "
-                f"bis {window[1]:%Y-%m-%d} (Warm-up-Beginn bis Anzeige-Ende)."
+                f"Period outside the data preparation: allowed is {window[0]:%Y-%m-%d} "
+                f"to {window[1]:%Y-%m-%d} (warm-up start to display end)."
             ),
         )
 
