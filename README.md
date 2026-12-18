@@ -143,7 +143,10 @@ Holdout verwenden nur Daten innerhalb des Zeitraums; Tage außerhalb fehlen in
 `prepared_observations`. Die Rohdaten bleiben unverändert. Der gespeicherte Zeitraum gilt
 auch für `kalix prepare` (optional `--from`/`--to`), den Sync und das SWE-Modell, das
 Zeiträume außerhalb ablehnt. Die Tab zeigt die aktuellen Daten und die aufbereiteten Daten
-als jährliche Vollständigkeit (alle Reihen; nur Temperaturen werden ergänzt).
+als jährliche Vollständigkeit (alle Reihen; nur Temperaturen werden ergänzt). Ein Klick
+auf ein Jahr unter 100 % öffnet ein Fenster mit den Lücken dieser Reihe (mindestens ein
+Monat Umfeld) und beiden Temperaturstationen – in beiden Heatmaps, vor und nach der
+Aufbereitung.
 
 Niederschlag wird nicht aufbereitet. Qualitätscodes spielen keine Rolle: jeder
 gespeicherte Messwert wird verwendet. Die Aufbereitung wird nach jedem erfolgreichen

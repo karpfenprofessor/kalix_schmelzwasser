@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import pandas as pd
-from dash import Dash, Input, Output, State, ctx, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 from kalix.analysis.preparation import MONTH_NAMES
 from kalix.app.data_page import html_table
-from kalix.app.figures import coverage_figure, empty_figure, preparation_figure
+from kalix.app.figures import (
+    SeriesView,
+    coverage_figure,
+    empty_figure,
+    gap_figure,
+    preparation_figure,
+)
 from kalix.context import AppContext
 from kalix.core.config import PreparationConfig
 from kalix.services import (
     coverage_tables,
     current_window,
+    gap_detail_frame,
     preparation_gaps,
     preparation_source,
     prepare_all,
@@ -144,6 +151,49 @@ def prepared_coverage(context: AppContext):
     return coverage_figure(yearly, _labels(context))
 
 
+MAX_GAP_WINDOWS = 6
+
+
+def show_gap_detail(context: AppContext, click_data: dict | None, *, prepared: bool):
+    """Popup content for a clicked heatmap cell: (visible, title, children).
+
+    Only cells below 100 % open the popup; one chart per gap window of that year shows
+    both temperature stations (plus the clicked series if it is not a temperature).
+    """
+    points = (click_data or {}).get("points") or []
+    if not points:
+        return False, "", []
+    point = points[0]
+    labels = {label: alias for alias, label in _labels(context).items()}
+    alias = labels.get(point.get("y"))
+    z = point.get("z")
+    if alias is None or z is None or pd.isna(z) or z >= 100:
+        return False, "", []
+    year = int(point["x"])
+    frame, windows, aliases = gap_detail_frame(context, alias, year, prepared=prepared)
+    label = context.catalog.by_alias(alias).display_label
+    mode = "aufbereitet" if prepared else "Rohdaten"
+    title = f"{label} · {year} ({mode}): {z:.1f} % der Tage"
+    if not windows:
+        return True, title, [html.Div("Keine Lücken im Datenbereich.", className="hint")]
+    views = [
+        SeriesView(spec.alias, spec.display_label, spec.info.unit)
+        for spec in (context.catalog.by_alias(name) for name in aliases)
+    ]
+    children = [
+        dcc.Graph(
+            figure=gap_figure(
+                frame, window, views, alias, title=f"{window[0]:%Y-%m-%d} – {window[1]:%Y-%m-%d}"
+            )
+        )
+        for window in windows[:MAX_GAP_WINDOWS]
+    ]
+    if len(windows) > MAX_GAP_WINDOWS:
+        extra = len(windows) - MAX_GAP_WINDOWS
+        children.append(html.Div(f"… und {extra} weitere Lückenbereiche.", className="hint"))
+    return True, title, children
+
+
 def window_dates(context: AppContext) -> tuple[str | None, str | None]:
     """Stored window, else the common overlap, as ISO dates for the picker."""
     window = current_window(context)
@@ -222,6 +272,23 @@ def layout(context: AppContext) -> html.Div:
             html.Div(id="prep-gaps"),
             html.H3("Regressionen je Monat"),
             html.Div(id="prep-fits"),
+            html.Div(
+                id="prep-modal",
+                className="modal hidden",
+                children=html.Div(
+                    className="modal-box",
+                    children=[
+                        html.Div(
+                            className="row",
+                            children=[
+                                html.H3(id="prep-modal-title", className="grow"),
+                                html.Button("Schließen", id="prep-modal-close"),
+                            ],
+                        ),
+                        html.Div(id="prep-modal-body"),
+                    ],
+                ),
+            ),
         ],
     )
 
@@ -246,3 +313,28 @@ def register(app: Dash, context: AppContext) -> None:
     def _update(_clicks, alias, start, end):
         message = run_preparation(context, start, end) if ctx.triggered_id == "prep-run" else ""
         return (message, *update_prep(context, alias))
+
+    @app.callback(
+        Output("prep-modal", "className"),
+        Output("prep-modal-title", "children"),
+        Output("prep-modal-body", "children"),
+        Output("prep-raw-coverage", "clickData"),
+        Output("prep-coverage", "clickData"),
+        Input("prep-raw-coverage", "clickData"),
+        Input("prep-coverage", "clickData"),
+        Input("prep-modal-close", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _gap_popup(raw_click, prepared_click, _close):
+        trigger = ctx.triggered_id
+        if trigger == "prep-modal-close":
+            return "modal hidden", no_update, no_update, None, None
+        click = raw_click if trigger == "prep-raw-coverage" else prepared_click
+        if not click:  # clickData was just reset
+            return no_update, no_update, no_update, no_update, no_update
+        visible, title, children = show_gap_detail(
+            context, click, prepared=trigger == "prep-coverage"
+        )
+        if not visible:
+            return no_update, no_update, no_update, None, None
+        return "modal", title, children, None, None

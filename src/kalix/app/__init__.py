@@ -37,6 +37,10 @@ th, td { padding:5px 9px; border-bottom:1px solid var(--line); text-align:left;
          white-space:nowrap; }
 th { background:#eef2f7; }
 @media (max-width: 900px) { .page { grid-template-columns: 1fr; } }
+.modal { position:fixed; inset:0; background:rgba(29,35,48,.55); z-index:1000; overflow:auto;
+         display:flex; align-items:flex-start; justify-content:center; padding:30px 16px; }
+.modal.hidden { display:none; }
+.modal-box { background:#fff; border-radius:8px; padding:12px 18px; width:min(1100px,100%); }
 """
 
 INDEX = (

@@ -51,6 +51,55 @@ def completeness(frame: pd.DataFrame, columns: list[str], freq: str = "YS") -> p
     return counts.div(days, axis=0)
 
 
+def gap_windows(
+    series_by_alias: dict[str, pd.Series],
+    year: int,
+    *,
+    min_days: int = 31,
+    pad: int = 7,
+    bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Display windows around the gaps of ``year`` in any of the given daily series.
+
+    Only gaps inside a series' observed span count. Each gap gets ``pad`` days on both
+    sides and is widened symmetrically to at least ``min_days``; overlapping windows
+    are merged. ``bounds`` (default: union of the series' indexes) clamps the windows
+    while keeping their length where possible.
+    """
+    first_day, last_day = pd.Timestamp(year, 1, 1), pd.Timestamp(year, 12, 31)
+    gaps: list[Gap] = []
+    for alias, series in series_by_alias.items():
+        span = observed_span(series)
+        if span is None:
+            continue
+        for gap in gap_intervals(series.loc[span[0] : span[1]], alias):
+            if gap.end >= first_day and gap.start <= last_day:
+                gaps.append(gap)
+    if not gaps:
+        return []
+    if bounds is None:
+        indexes = [series.index for series in series_by_alias.values() if len(series)]
+        bounds = (min(i.min() for i in indexes), max(i.max() for i in indexes))
+
+    windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    for gap in sorted(gaps, key=lambda g: g.start):
+        start, end = gap.start - pd.Timedelta(days=pad), gap.end + pd.Timedelta(days=pad)
+        missing = min_days - ((end - start).days + 1)
+        if missing > 0:
+            start -= pd.Timedelta(days=missing // 2)
+            end += pd.Timedelta(days=missing - missing // 2)
+        if start < bounds[0]:
+            end, start = end + (bounds[0] - start), bounds[0]
+        if end > bounds[1]:
+            start, end = start - (end - bounds[1]), bounds[1]
+        start = max(start, bounds[0])
+        if windows and start <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], max(windows[-1][1], end))
+        else:
+            windows.append((start, end))
+    return windows
+
+
 def summarize(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     """Per column: observed span, values, missing days inside the span, number of gaps."""
     rows = []
