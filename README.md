@@ -38,7 +38,7 @@ DuckDB erlaubt nur einen schreibenden Prozess: Während die App läuft, meldet d
   aufbereitete Temperaturen der Datenaufbereitung); der Knopf „Gesamter aufbereiteter Zeitraum“
   setzt den Zeitraum auf das gespeicherte Fenster.
 - **Datenaufbereitung** – Lücken der Temperaturreihen: Quelle je Tag als Kalender, Lückenliste
-  mit Ergebnis, Regressionen je Monat (R², Restabweichung, akzeptiert/abgelehnt), Holdout-Fehler.
+  mit Ergebnis, Höhenoffset-Modell (Koeffizienten, Offsetkurve, Restabweichung), Holdout-Fehler.
   „Neu aufbereiten“ rechnet neu.
 - **SWE-Modell** – Warm-up, Anzeigezeitraum, Zonengewichte, Gradtagfaktor,
   Phasenschwellen, Szenarioraster und Temperaturquelle (aufbereitet / Rohdaten) einstellen. Ergebnis: zentraler Verlauf,
@@ -124,21 +124,28 @@ Neue Parameter werden in `kalix.core.models.PARAMETERS` definiert.
 
 Beobachtungen werden nie verändert. Die Tab „Datenaufbereitung“ und `kalix prepare`
 erzeugen daraus eine abgeleitete Tabelle `prepared_observations` mit Quelle je Tag
-(`observed`, `interpolated`, `regression`) und, bei Regression, Donor und Restabweichung.
+(`observed`, `interpolated`, `regression`) und, bei `regression`, Donor und Restabweichung.
 Für die beiden Temperaturreihen gilt (Konfiguration `[preparation]` in
-`config/catalog.toml`):
+`config/catalog.toml`), in dieser Reihenfolge:
 
-1. **Regression auf den Donor** (die andere Temperaturstation, keine neuen Stationen):
-   eine lineare Anpassung je Kalendermonat über alle Jahre, nur an Tagen mit Werten an
-   beiden Stationen. Akzeptiert wird eine Anpassung mit mindestens 60 gemeinsamen Tagen
-   und R² ≥ 0,8. Der Monat fängt Höhen- und Saisonunterschiede ab.
-2. **Interpolation** zwischen beobachteten Nachbarn, nur für Lücken von höchstens
-   3 Tagen, wenn die Regression nicht greift.
-3. Sonst bleibt der Tag offen. Außerhalb der beobachteten Spanne wird nichts ergänzt.
+1. **Donor-Modell** (die andere Temperaturstation, keine neuen Stationen): an jedem Tag,
+   an dem die Reihe fehlt und der Donor einen *beobachteten* Wert hat – unabhängig von der
+   Lückenlänge –, gilt `Ziel = Donor + Offset(Tag im Jahr) + γ · Donor`. Der Höhenoffset
+   wird aus allen gemeinsamen Tagen als glatte Jahreskurve (zwei Harmonische, kein
+   Monatssprung) gelernt; γ erlaubt eine Abhängigkeit von der Donortemperatur
+   (Inversionen). Voraussetzung sind mindestens 60 gemeinsame Tage, es gibt kein
+   R²-Kriterium. Die Restabweichung ist die Unsicherheit, die Güte zeigt der Holdout.
+   Aufgefüllt wird die Vereinigung der beobachteten Spannen beider Stationen, also auch
+   vor dem ersten und nach dem letzten eigenen Wert. Ergänzte Donorwerte werden nie als
+   Eingabe weiterverwendet.
+2. **Interpolation** über Tage, an denen beide Stationen fehlen. Stützstellen sind
+   beobachtete und per Donor-Modell ergänzte Tage; nur Lücken von höchstens 3 Tagen
+   (`max_interp_days`).
+3. Sonst bleibt der Tag offen.
 
 Der Zeitraum wird oben in der Tab gewählt (Von–Bis, Standard: gemeinsame Überlappung
 aller Reihen) und beim Drücken von „Aufbereiten“ gespeichert (Tabelle
-`preparation_window`). Es gibt einen globalen Zeitraum für alle Reihen. Regression und
+`preparation_window`). Es gibt einen globalen Zeitraum für alle Reihen. Modell und
 Holdout verwenden nur Daten innerhalb des Zeitraums; Tage außerhalb fehlen in
 `prepared_observations`. Die Rohdaten bleiben unverändert. Der gespeicherte Zeitraum gilt
 auch für `kalix prepare` (optional `--from`/`--to`), den Sync und das SWE-Modell, das
@@ -150,7 +157,7 @@ Aufbereitung.
 
 Niederschlag wird nicht aufbereitet. Qualitätscodes spielen keine Rolle: jeder
 gespeicherte Messwert wird verwendet. Die Aufbereitung wird nach jedem erfolgreichen
-Sync neu berechnet. Die Güte der Regression wird per Leave-one-year-out (Holdout)
+Sync neu berechnet. Die Güte des Donor-Modells wird per Leave-one-year-out (Holdout)
 geschätzt: Bias und RMSE je Reihe stehen in der Übersicht.
 
 Das SWE-Modell verwendet die aufbereiteten Temperaturen standardmäßig; „Rohdaten“

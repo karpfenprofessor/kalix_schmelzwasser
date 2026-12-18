@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from kalix.analysis.coverage import gap_intervals
+from kalix.analysis.coverage import Gap, gap_intervals
 
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
@@ -274,7 +274,7 @@ PREPARATION_LABELS = {
     "missing": "ohne Wert",
     "observed": "beobachtet",
     "interpolated": "interpoliert",
-    "regression": "regressiert",
+    "regression": "Donor-Modell",
 }
 # Neutral for observed days so that filled days stand out; the two filled sources
 # use the first validated categorical slots of the reference palette.
@@ -288,6 +288,27 @@ _PREPARATION_CODES = {"missing": 0, "observed": 1, "interpolated": 2, "regressio
 _MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
 
 
+def offset_figure(days: np.ndarray, offsets: np.ndarray, *, title: str) -> go.Figure:
+    """Learned height offset (target minus donor) over the day of the year."""
+    figure = go.Figure(
+        go.Scatter(
+            x=days,
+            y=offsets,
+            mode="lines",
+            line={"color": PALETTE[0], "width": 2},
+            hovertemplate="Tag %{x}<br>%{y:.2f} °C<extra></extra>",
+        )
+    )
+    figure.update_layout(
+        title=title,
+        xaxis={"title": "Tag im Jahr"},
+        yaxis={"title": "Offset (°C), Donor bei 0 °C"},
+        margin={"l": 60, "r": 20, "t": 50, "b": 40},
+        height=300,
+    )
+    return figure
+
+
 def gap_figure(
     frame: pd.DataFrame,
     window: tuple[pd.Timestamp, pd.Timestamp],
@@ -295,9 +316,11 @@ def gap_figure(
     gap_alias: str,
     *,
     title: str | None = None,
+    shade: Sequence[Gap] | None = None,
 ) -> go.Figure:
     """One subplot per series over ``window``; the gaps of ``gap_alias`` are shaded.
 
+    ``shade`` replaces the detected gaps (needed when the frame is already filled).
     Days filled by the preparation (``<alias>_source`` column) get colored markers.
     """
     part = frame.loc[window[0] : window[1]]
@@ -349,7 +372,7 @@ def gap_figure(
                     col=1,
                 )
     day = pd.Timedelta(hours=12)
-    for gap in gap_intervals(part[gap_alias], gap_alias):
+    for gap in shade if shade is not None else gap_intervals(part[gap_alias], gap_alias):
         figure.add_vrect(
             x0=gap.start - day,
             x1=gap.end + day,

@@ -113,22 +113,27 @@ CREATE TABLE IF NOT EXISTS prepared_observations (
     value DOUBLE NOT NULL,
     source VARCHAR NOT NULL,          -- observed | interpolated | regression
     donor_series_id VARCHAR,          -- regression days only: the donor used
-    uncertainty DOUBLE,               -- regression days only: residual SD of the monthly fit
+    uncertainty DOUBLE,               -- regression days only: residual SD of the donor model
     PRIMARY KEY (series_id, label_date)
 );
 
-CREATE TABLE IF NOT EXISTS preparation_fits (
-    series_id VARCHAR NOT NULL,
+-- Version 5 replaced the monthly fits by one daily offset model per series.
+DROP TABLE IF EXISTS preparation_fits;
+
+CREATE TABLE IF NOT EXISTS preparation_models (
+    series_id VARCHAR PRIMARY KEY,
     donor_series_id VARCHAR NOT NULL,
-    month INTEGER NOT NULL,
     pairs INTEGER NOT NULL,
-    slope DOUBLE,
     intercept DOUBLE,
-    r2 DOUBLE,
+    sin1 DOUBLE,
+    cos1 DOUBLE,
+    sin2 DOUBLE,
+    cos2 DOUBLE,
+    gamma DOUBLE,
     residual_sd DOUBLE,
-    accepted BOOLEAN NOT NULL,
-    reason VARCHAR,
-    PRIMARY KEY (series_id, month)
+    r2 DOUBLE,
+    fitted BOOLEAN NOT NULL,
+    reason VARCHAR
 );
 
 CREATE TABLE IF NOT EXISTS preparation_summary (

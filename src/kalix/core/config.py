@@ -30,16 +30,15 @@ class SnowConfig:
 
 @dataclass(frozen=True)
 class PreparationConfig:
-    """Gap filling for temperature series: donor regression, then short interpolation.
+    """Gap filling for temperature series: donor height-offset model, then interpolation.
 
     ``donors`` maps a temperature alias to the alias of the other station it is
-    regressed on. Only the configured pairs are used; no station is inferred.
+    modelled on. Only the configured pairs are used; no station is inferred.
     """
 
     donors: tuple[tuple[str, str], ...]
     max_interp_days: int = 3
     min_overlap_days: int = 60
-    min_r2: float = 0.8
 
     def donor_for(self, alias: str) -> str | None:
         return dict(self.donors).get(alias)
@@ -141,7 +140,6 @@ def parse_catalog(text: str) -> Catalog:
             ),
             max_interp_days=int(raw.get("max_interp_days", 3)),
             min_overlap_days=int(raw.get("min_overlap_days", 60)),
-            min_r2=float(raw.get("min_r2", 0.8)),
         )
     return Catalog(
         series=series,

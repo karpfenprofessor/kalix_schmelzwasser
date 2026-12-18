@@ -1,4 +1,4 @@
-"""Gap preparation: monthly donor regression, short interpolation, holdout, config."""
+"""Gap preparation: donor height-offset model, interpolation, holdout, config."""
 
 from __future__ import annotations
 
@@ -12,23 +12,32 @@ from kalix.analysis.preparation import (
     OBSERVED,
     REGRESSION,
     PreparationSettings,
-    fit_months,
+    fit_offset_model,
     gap_outcomes,
     holdout,
+    offset_curve,
     prepare_temperature,
 )
 from kalix.core.config import parse_catalog
 
 SETTINGS = PreparationSettings()
+DAYS = np.arange(1, 366)
 
 
-def donor_and_target(years: int = 4, noise: float = 0.3, seed: int = 0):
-    """Seasonal donor; target is a linear function of it plus noise (Tarfala-like offset)."""
+def donor_and_target(
+    years: int = 4,
+    noise: float = 0.3,
+    seed: int = 0,
+    offset=lambda doy: -2.0 + 0 * doy,
+    gamma: float = 0.0,
+):
+    """Seasonal donor; target = donor + offset(day of year) + gamma * donor + noise."""
     days = pd.date_range("2000-01-01", periods=366 + 365 * (years - 1), freq="D", name="date")
     rng = np.random.default_rng(seed)
     donor = 10 - 15 * np.cos(2 * np.pi * (days.day_of_year - 15) / 365.25)
     donor = pd.Series(donor + rng.normal(0, 0.5, len(days)), index=days)
-    target = pd.Series(0.9 * donor - 2 + rng.normal(0, noise, len(days)), index=days)
+    shift = offset(days.day_of_year.to_numpy(dtype="float64")) + gamma * donor
+    target = pd.Series(donor + shift + rng.normal(0, noise, len(days)), index=days)
     return target, donor
 
 
@@ -36,28 +45,36 @@ def pairs_of(target: pd.Series, donor: pd.Series) -> pd.DataFrame:
     return pd.concat([target.rename("target"), donor.rename("donor")], axis=1).dropna()
 
 
-def test_monthly_fit_recovers_the_linear_relation():
+def test_constant_offset_is_recovered():
     target, donor = donor_and_target(noise=0.05)
-    fits = fit_months(pairs_of(target, donor), SETTINGS)
-    assert all(fit.accepted for fit in fits)
-    assert all(abs(fit.slope - 0.9) < 0.05 for fit in fits)
-    assert all(abs(fit.intercept + 2) < 0.4 for fit in fits)  # July intercept is noisier
-    assert all(fit.r2 > 0.98 for fit in fits)
+    fit = fit_offset_model(pairs_of(target, donor), SETTINGS)
+    assert fit.fitted and fit.r2 > 0.99
+    assert offset_curve(fit, DAYS) == pytest.approx(-2.0, abs=0.1)
+    assert abs(fit.coefficients[-1]) < 0.02  # gamma
 
 
-def test_fit_is_rejected_with_too_few_overlapping_days():
-    target, donor = donor_and_target(years=1)  # about 30 days per calendar month
-    fits = fit_months(pairs_of(target, donor), SETTINGS)
-    assert not any(fit.accepted for fit in fits)
-    assert "mindestens 60" in fits[0].reason
+def test_seasonal_offset_is_recovered():
+    def seasonal(doy):
+        return -1.0 + 1.5 * np.sin(2 * np.pi * doy / 365.25)
+
+    target, donor = donor_and_target(noise=0.05, offset=seasonal)
+    fit = fit_offset_model(pairs_of(target, donor), SETTINGS)
+    expected = seasonal(DAYS.astype("float64"))
+    assert np.abs(offset_curve(fit, DAYS) - expected).max() < 0.15
 
 
-def test_fit_is_rejected_when_r2_is_low():
-    target, donor = donor_and_target()
-    unrelated = pd.Series(np.random.default_rng(1).normal(0, 3, len(target)), index=target.index)
-    fits = fit_months(pairs_of(unrelated, donor), SETTINGS)
-    assert not any(fit.accepted for fit in fits)
-    assert "R²" in fits[0].reason
+def test_dependence_on_donor_temperature_is_recovered():
+    target, donor = donor_and_target(noise=0.05, gamma=-0.1)  # target = 0.9 * donor - 2
+    fit = fit_offset_model(pairs_of(target, donor), SETTINGS)
+    assert fit.coefficients[-1] == pytest.approx(-0.1, abs=0.02)
+
+
+def test_fit_needs_enough_common_days():
+    target, donor = donor_and_target(years=1)
+    fit = fit_offset_model(pairs_of(target, donor).iloc[:30], SETTINGS)
+    assert not fit.fitted
+    assert "mindestens 60" in fit.reason
+    assert fit.as_dict()["intercept"] is None and fit.as_dict()["fitted"] is False
 
 
 def test_short_gap_without_donor_is_interpolated_and_long_gap_stays_missing():
@@ -79,25 +96,81 @@ def test_short_gap_without_donor_is_interpolated_and_long_gap_stays_missing():
     assert long["value"].isna().all()
 
 
-def test_regression_fills_long_gap_and_records_uncertainty():
+def test_donor_fills_a_long_gap_of_any_length_and_records_uncertainty():
     target, donor = donor_and_target(years=4, noise=0.1)
     original = target.copy()
-    target.iloc[500:520] = np.nan
+    target.iloc[500:560] = np.nan  # two months, well beyond max_interp_days
     frame = prepare_temperature(target, donor, SETTINGS).frame
 
-    filled = frame.iloc[500:520]
+    filled = frame.iloc[500:560]
     assert set(filled["source"]) == {REGRESSION}
-    assert (filled["value"] - original.iloc[500:520]).abs().max() < 1.0
+    assert (filled["value"] - original.iloc[500:560]).abs().max() < 1.0
     assert filled["uncertainty"].notna().all() and (filled["uncertainty"] > 0).all()
 
 
-def test_observed_values_and_span_are_kept():
+def test_days_before_and_after_the_target_span_are_filled_from_the_donor():
+    target, donor = donor_and_target(years=4, noise=0.1)
+    original = target.copy()
+    target = target.iloc[100:-50]
+    frame = prepare_temperature(target, donor, SETTINGS).frame
+
+    assert frame.index[0] == donor.index[0] and frame.index[-1] == donor.index[-1]
+    assert set(frame["source"].iloc[:100]) == {REGRESSION}
+    assert set(frame["source"].iloc[-50:]) == {REGRESSION}
+    assert (frame["value"] - original).abs().max() < 1.0
+
+
+def test_donor_model_reads_observed_values_only_and_bridges_the_rest_by_interpolation():
+    target, donor = donor_and_target(years=4, noise=0.1)
+    target = target.copy()
+    donor = donor.copy()
+    target.iloc[500:512] = np.nan
+    donor.iloc[505:507] = np.nan  # both stations miss days 505 and 506
+    frame = prepare_temperature(target, donor, SETTINGS).frame
+
+    assert set(frame["source"].iloc[500:505]) == {REGRESSION}
+    assert set(frame["source"].iloc[505:507]) == {INTERPOLATED}  # not modelled from a filled day
+    assert set(frame["source"].iloc[507:512]) == {REGRESSION}
+    before, after = frame["value"].iloc[504], frame["value"].iloc[507]  # donor-filled anchors
+    assert frame["value"].iloc[505:507].tolist() == pytest.approx(
+        [before + (after - before) / 3, before + 2 * (after - before) / 3]
+    )
+    assert frame["uncertainty"].iloc[505:507].isna().all()
+
+
+def test_runs_where_both_stations_are_missing_beyond_the_limit_stay_missing():
+    target, donor = donor_and_target(years=4)
+    target = target.copy()
+    donor = donor.copy()
+    target.iloc[500:510] = np.nan
+    donor.iloc[500:510] = np.nan
+    frame = prepare_temperature(target, donor, SETTINGS).frame
+
+    assert set(frame["source"].iloc[500:510]) == {MISSING}
+    assert frame["value"].iloc[500:510].isna().all()
+    longer = PreparationSettings(max_interp_days=10)
+    assert set(prepare_temperature(target, donor, longer).frame["source"].iloc[500:510]) == {
+        INTERPOLATED
+    }
+
+
+def test_without_a_fitted_model_the_donor_is_not_used():
+    target, donor = donor_and_target(years=4)
+    target = target.iloc[:40].copy()  # fewer than min_overlap_days common days
+    target.iloc[10:20] = np.nan
+    result = prepare_temperature(target, donor, SETTINGS)
+
+    assert not result.fit.fitted
+    assert REGRESSION not in set(result.frame["source"])
+    assert set(result.frame["source"].iloc[10:20]) == {MISSING}
+
+
+def test_observed_values_are_kept():
     target, donor = donor_and_target(years=4)
     target = target.iloc[30:].copy()
     target.iloc[100:103] = np.nan
     frame = prepare_temperature(target, donor, SETTINGS).frame
 
-    assert frame.index[0] == target.index[0] and frame.index[-1] == target.index[-1]
     observed = frame.loc[frame["source"] == OBSERVED, "value"]
     assert (observed == target.reindex(observed.index)).all()
     assert frame["uncertainty"].notna().sum() == (frame["source"] == REGRESSION).sum()
@@ -142,9 +215,14 @@ def test_holdout_error_reflects_fit_quality():
     assert 0.15 < result.rmse < 0.5
 
 
+def test_holdout_is_empty_without_enough_data():
+    target, donor = donor_and_target(years=1)
+    assert holdout(pairs_of(target, donor).iloc[:30], SETTINGS).rmse is None
+
+
 def test_settings_are_validated():
-    with pytest.raises(ValueError, match="min_r2"):
-        PreparationSettings(min_r2=1.5)
+    with pytest.raises(ValueError, match="max_interp_days"):
+        PreparationSettings(max_interp_days=-1)
     with pytest.raises(ValueError, match="min_overlap_days"):
         PreparationSettings(min_overlap_days=2)
 
@@ -175,7 +253,7 @@ def test_catalog_parses_preparation_with_defaults():
     assert preparation.donor_for("a_temperature_c") == "b_temperature_c"
     assert preparation.donor_for("b_temperature_c") is None
     assert preparation.max_interp_days == 2
-    assert preparation.min_overlap_days == 60 and preparation.min_r2 == 0.8
+    assert preparation.min_overlap_days == 60
 
 
 def test_catalog_rejects_unknown_or_self_donors():

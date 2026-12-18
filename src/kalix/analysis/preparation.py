@@ -1,20 +1,21 @@
 """Prepare daily temperature series for the snow model. Pure pandas, no I/O.
 
-Observations are never changed. Missing days inside a series' observed span are
-filled in this order:
+Observations are never changed. Missing days are filled in two passes:
 
-1. regression on the donor station, one linear fit per calendar month, when the
-   donor has a value that day and the month's fit is accepted;
-2. linear interpolation between observed neighbours, only inside gaps of at most
-   ``max_interp_days`` days.
+1. donor model: on every day the target is missing and the donor station has an
+   *observed* value, ``target = donor + offset(day of year) + gamma * donor``. The
+   offset (height difference) is learned from all days both stations report, as a
+   smooth seasonal curve (two harmonics), and may depend linearly on the donor
+   temperature (``gamma``);
+2. linear interpolation over the days both stations are missing, anchored on the
+   observed and donor-filled days, only for runs of at most ``max_interp_days`` days.
 
-Days outside the observed span and days neither rule can fill stay missing.
-Precipitation is never prepared.
+The filled range is the union of both stations' observed spans. Days neither pass can
+fill stay missing. Precipitation is never prepared.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,41 +27,56 @@ OBSERVED = "observed"
 INTERPOLATED = "interpolated"
 REGRESSION = "regression"
 MISSING = "missing"
-MONTH_NAMES = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+HARMONICS = 2
+COEFFICIENT_NAMES = ("intercept", "sin1", "cos1", "sin2", "cos2", "gamma")
 
 
 @dataclass(frozen=True)
 class PreparationSettings:
     max_interp_days: int = 3
     min_overlap_days: int = 60
-    min_r2: float = 0.8
 
     def __post_init__(self) -> None:
         if self.max_interp_days < 0:
             raise ValueError("max_interp_days must be nonnegative.")
         if self.min_overlap_days < 3:
             raise ValueError("min_overlap_days must be at least 3.")
-        if not 0 <= self.min_r2 <= 1:
-            raise ValueError("min_r2 must be within [0, 1].")
 
 
 @dataclass(frozen=True)
-class MonthFit:
-    """Linear fit ``target = slope * donor + intercept`` for one calendar month."""
+class OffsetFit:
+    """``target - donor = intercept + harmonics(day of year) + gamma * donor``.
 
-    month: int
+    ``coefficients`` follows ``COEFFICIENT_NAMES``; it is None when the model could not
+    be fitted (``reason`` says why).
+    """
+
     pairs: int
-    slope: float | None
-    intercept: float | None
-    r2: float | None
+    coefficients: tuple[float, ...] | None
     residual_sd: float | None
-    accepted: bool
+    r2: float | None
     reason: str | None = None
+
+    @property
+    def fitted(self) -> bool:
+        return self.coefficients is not None
+
+    def as_dict(self) -> dict:
+        """Flat record for storage: one column per coefficient."""
+        values = self.coefficients or (None,) * len(COEFFICIENT_NAMES)
+        return {
+            "pairs": self.pairs,
+            **dict(zip(COEFFICIENT_NAMES, values, strict=True)),
+            "residual_sd": self.residual_sd,
+            "r2": self.r2,
+            "fitted": self.fitted,
+            "reason": self.reason,
+        }
 
 
 @dataclass(frozen=True)
 class Holdout:
-    """Error of the regression on years it was not fitted on (leave-one-year-out)."""
+    """Error of the model on years it was not fitted on (leave-one-year-out)."""
 
     pairs: int
     bias: float | None
@@ -69,8 +85,8 @@ class Holdout:
 
 @dataclass(frozen=True)
 class Preparation:
-    frame: pd.DataFrame  # daily over the observed span: value, source, uncertainty
-    fits: list[MonthFit]
+    frame: pd.DataFrame  # daily over the union span: value, source, uncertainty
+    fit: OffsetFit
     holdout: Holdout
 
 
@@ -81,81 +97,76 @@ def _pairs(target: pd.Series, donor: pd.Series) -> pd.DataFrame:
     ).dropna()
 
 
-def _rejected(month: int, pairs: int, reason: str) -> MonthFit:
-    return MonthFit(month, pairs, None, None, None, None, False, reason)
+def _design(index: pd.DatetimeIndex, donor: np.ndarray) -> np.ndarray:
+    """Design matrix [1, sin/cos harmonics of the day of year, donor temperature]."""
+    phase = 2 * np.pi * index.day_of_year.to_numpy(dtype="float64") / 365.25
+    columns = [np.ones(len(index))]
+    for k in range(1, HARMONICS + 1):
+        columns += [np.sin(k * phase), np.cos(k * phase)]
+    columns.append(donor)
+    return np.column_stack(columns)
 
 
-def _no_overlap_fits() -> list[MonthFit]:
-    return [_rejected(month, 0, "keine gemeinsamen Tage") for month in range(1, 13)]
+def offset_curve(fit: OffsetFit, days: np.ndarray, donor_temperature: float = 0.0) -> np.ndarray:
+    """Modelled offset ``target - donor`` for days of the year at a given donor temperature."""
+    if fit.coefficients is None:
+        raise ValueError("The model was not fitted.")
+    index = pd.DatetimeIndex(pd.Timestamp("2001-01-01") + pd.to_timedelta(days - 1, unit="D"))
+    design = _design(index, np.full(len(index), donor_temperature))
+    return design @ np.asarray(fit.coefficients)
 
 
-def fit_months(pairs: pd.DataFrame, settings: PreparationSettings) -> list[MonthFit]:
-    """One fit per calendar month over all years of ``pairs``."""
-    if pairs.empty:
-        return _no_overlap_fits()
-    fits = []
-    for month in range(1, 13):
-        sub = pairs[pairs.index.month == month]
-        count = len(sub)
-        if count < settings.min_overlap_days:
-            fits.append(
-                _rejected(
-                    month,
-                    count,
-                    f"{count} gemeinsame Tage, mindestens {settings.min_overlap_days} nötig",
-                )
-            )
-            continue
-        x = sub["donor"].to_numpy(dtype="float64")
-        y = sub["target"].to_numpy(dtype="float64")
-        if x.std() == 0 or y.std() == 0:
-            fits.append(_rejected(month, count, "ohne Varianz"))
-            continue
-        slope, intercept = np.polyfit(x, y, 1)
-        residuals = y - (slope * x + intercept)
-        ss_res = float(np.sum(residuals**2))
-        ss_tot = float(np.sum((y - y.mean()) ** 2))
-        r2 = 1.0 - ss_res / ss_tot
-        accepted = r2 >= settings.min_r2
-        fits.append(
-            MonthFit(
-                month=month,
-                pairs=count,
-                slope=float(slope),
-                intercept=float(intercept),
-                r2=float(r2),
-                residual_sd=float(np.sqrt(ss_res / (count - 2))),
-                accepted=accepted,
-                reason=None if accepted else f"R² {r2:.2f} unter {settings.min_r2:g}",
-            )
+def fit_offset_model(pairs: pd.DataFrame, settings: PreparationSettings) -> OffsetFit:
+    """Least-squares fit over all days both stations report."""
+    count = len(pairs)
+    if count < settings.min_overlap_days:
+        return OffsetFit(
+            count,
+            None,
+            None,
+            None,
+            f"{count} gemeinsame Tage, mindestens {settings.min_overlap_days} nötig",
         )
-    return fits
+    donor = pairs["donor"].to_numpy(dtype="float64")
+    y = pairs["target"].to_numpy(dtype="float64") - donor
+    design = _design(pairs.index, donor)
+    coefficients, *_ = np.linalg.lstsq(design, y, rcond=None)
+    residuals = y - design @ coefficients
+    ss_res = float(np.sum(residuals**2))
+    target = pairs["target"].to_numpy(dtype="float64")
+    ss_tot = float(np.sum((target - target.mean()) ** 2))
+    return OffsetFit(
+        pairs=count,
+        coefficients=tuple(float(c) for c in coefficients),
+        residual_sd=float(np.sqrt(ss_res / max(count - len(coefficients), 1))),
+        r2=None if ss_tot == 0 else 1.0 - ss_res / ss_tot,
+    )
 
 
-def _estimate(fits: Iterable[MonthFit], donor: pd.Series) -> tuple[pd.Series, pd.Series]:
-    """Regression estimate and its residual SD for each day with a donor value."""
-    estimate = pd.Series(np.nan, index=donor.index)
-    uncertainty = pd.Series(np.nan, index=donor.index)
-    for fit in fits:
-        if not fit.accepted:
-            continue
-        mask = donor.index.month == fit.month
-        estimate[mask] = fit.slope * donor[mask] + fit.intercept
-        uncertainty[mask] = fit.residual_sd
-    return estimate, uncertainty
+def estimate(fit: OffsetFit, donor: pd.Series) -> pd.Series:
+    """Model value of the target for each day the donor has a value; NaN elsewhere."""
+    result = pd.Series(np.nan, index=donor.index, dtype="float64")
+    if fit.coefficients is None:
+        return result
+    known = donor.dropna()
+    if known.empty:
+        return result
+    values = known.to_numpy(dtype="float64")
+    offset = _design(known.index, values) @ np.asarray(fit.coefficients)
+    result.loc[known.index] = values + offset
+    return result
 
 
 def holdout(pairs: pd.DataFrame, settings: PreparationSettings) -> Holdout:
-    """Leave-one-year-out error of the monthly regression on days both stations report."""
-    if pairs.empty:
-        return Holdout(0, None, None)
+    """Leave-one-year-out error of the offset model on days both stations report."""
     errors = []
     for year in sorted(set(pairs.index.year)):
         train = pairs[pairs.index.year != year]
         test = pairs[pairs.index.year == year]
-        estimate, _ = _estimate(fit_months(train, settings), test["donor"])
-        usable = estimate.notna()
-        errors.append(estimate[usable] - test["target"][usable])
+        fit = fit_offset_model(train, settings)
+        if not fit.fitted:
+            continue
+        errors.append(estimate(fit, test["donor"]) - test["target"])
     residuals = pd.concat(errors) if errors else pd.Series(dtype="float64")
     if residuals.empty:
         return Holdout(0, None, None)
@@ -166,51 +177,59 @@ def holdout(pairs: pd.DataFrame, settings: PreparationSettings) -> Holdout:
     )
 
 
+def _run_lengths(missing: pd.Series) -> pd.Series:
+    """For every missing day, the length of the missing run it belongs to (0 elsewhere)."""
+    run_id = missing.ne(missing.shift()).cumsum()
+    lengths = missing.groupby(run_id).transform("sum")
+    return lengths.where(missing, 0)
+
+
 def prepare_temperature(
     target: pd.Series, donor: pd.Series, settings: PreparationSettings
 ) -> Preparation:
-    """Fill the gaps of ``target`` inside its observed span using ``donor``.
+    """Fill the gaps of ``target`` using ``donor``.
 
-    ``target`` and ``donor`` are daily series indexed by date; NaN means no value.
-    The returned frame covers every day of the observed span, with ``source`` one of
-    observed, interpolated, regression or missing, and ``uncertainty`` (residual SD in
-    °C, regression days only).
+    ``target`` and ``donor`` are daily series indexed by date; NaN means no value. The
+    returned frame covers the union of both observed spans, with ``source`` one of
+    observed, regression, interpolated or missing, and ``uncertainty`` (residual SD in
+    °C, regression days only). The donor model only ever reads observed donor values.
     """
     observed = target.dropna().sort_index()
     if observed.empty:
         raise ValueError("The target series has no values.")
     donor = donor.dropna().sort_index()
-    calendar = pd.date_range(observed.index[0], observed.index[-1], freq="D", name="date")
+    first = observed.index[0] if donor.empty else min(observed.index[0], donor.index[0])
+    last = observed.index[-1] if donor.empty else max(observed.index[-1], donor.index[-1])
+    calendar = pd.date_range(first, last, freq="D", name="date")
     values = observed.reindex(calendar)
-    pairs = _pairs(observed, donor)
-    fits = fit_months(pairs, settings)
-    estimate, uncertainty = _estimate(fits, donor.reindex(calendar))
 
-    gap_days = pd.Series(0, index=calendar)
-    for gap in gap_intervals(values, "target"):
-        gap_days.loc[gap.start : gap.end] = gap.days
-    interpolated = values.interpolate(method="time", limit_area="inside")
+    pairs = _pairs(observed, donor)
+    fit = fit_offset_model(pairs, settings)
+    modelled = estimate(fit, donor.reindex(calendar))
 
     missing = values.isna()
-    regression_mask = missing & estimate.notna()
+    regression_mask = missing & modelled.notna()
+    filled = values.where(~regression_mask, modelled)
+
+    run_length = _run_lengths(filled.isna())
+    interpolated = filled.interpolate(method="time", limit_area="inside")
     interpolation_mask = (
-        missing & ~regression_mask & (gap_days <= settings.max_interp_days) & interpolated.notna()
+        filled.isna() & (run_length <= settings.max_interp_days) & interpolated.notna()
     )
-    value = values.where(~regression_mask, estimate).where(~interpolation_mask, interpolated)
+    value = filled.where(~interpolation_mask, interpolated)
     source = np.select(
         [regression_mask, interpolation_mask, ~missing],
         [REGRESSION, INTERPOLATED, OBSERVED],
         default=MISSING,
     )
+    uncertainty = pd.Series(
+        fit.residual_sd if fit.residual_sd is not None else np.nan, index=calendar
+    )
     frame = pd.DataFrame(
-        {
-            "value": value,
-            "source": source,
-            "uncertainty": uncertainty.where(regression_mask),
-        },
+        {"value": value, "source": source, "uncertainty": uncertainty.where(regression_mask)},
         index=calendar,
     )
-    return Preparation(frame=frame, fits=fits, holdout=holdout(pairs, settings))
+    return Preparation(frame=frame, fit=fit, holdout=holdout(pairs, settings))
 
 
 def source_counts(source: pd.Series) -> dict[str, int]:

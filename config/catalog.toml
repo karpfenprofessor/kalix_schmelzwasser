@@ -31,14 +31,14 @@ parameter = "discharge_daily_mean"
 alias = "kaalasjarvi_discharge_m3_s"
 label = "Kaalasjärvi – Abfluss"
 
-# Gap filling for temperature series (see README, "Datenaufbereitung"). Each
-# temperature series is regressed on its donor station, monthly; gaps of at most
-# max_interp_days without donor values are interpolated. Precipitation is never
-# prepared. Only the stations listed here are used.
+# Gap filling for temperature series (see README, "Datenaufbereitung"). Every day
+# the donor station has a value is filled with the donor value plus the learned
+# height offset (min_overlap_days common days needed); runs where both stations are
+# missing and are at most max_interp_days long are interpolated. Precipitation is
+# never prepared. Only the stations listed here are used.
 [preparation]
 max_interp_days = 3
 min_overlap_days = 60
-min_r2 = 0.8
 
 [preparation.donors]
 nikkaluokta_temperature_c = "tarfala_temperature_c"
