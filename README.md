@@ -43,7 +43,7 @@ DuckDB allows only one writing process: while the app is running, the CLI report
   thresholds, scenario grid and temperature source (prepared / raw data). Result: central
   curve, scenario range, per-zone SWE and discharge; download as CSV and JSON (metadata).
 - **Data & Sync** – stations (coordinates, elevation, measuring height, operator, station
-  network, active status, observation period, catchment) as a table and map (OpenStreetMap,
+  network, active status, observation period, catchment) as a table and map (OpenTopoMap with contours and hillshade;
   requires internet; color per category: weather, discharge, mixed; the upstream catchment of
   discharge stations is shaded), series with coverage
   and gaps, yearly completeness, fetch history, sync button.

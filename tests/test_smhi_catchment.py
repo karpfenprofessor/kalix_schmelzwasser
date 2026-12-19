@@ -336,3 +336,10 @@ def test_refresh_stations_uses_stored_catchments(wfs, clock, project):
         assert figure.data[0].type == "choroplethmap"
     finally:
         context.close()
+
+
+def test_station_map_uses_opentopomap():
+    records = [_record("Kaalasjärvi", "1456", 67.7, 20.0, "river")]
+    figure = station_map_figure(records)
+    assert figure.layout.map.style == "white-bg"
+    assert "opentopomap.org" in figure.layout.map.layers[0].source[0]

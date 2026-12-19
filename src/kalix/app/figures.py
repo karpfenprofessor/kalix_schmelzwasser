@@ -229,6 +229,20 @@ def _station_hover(record: dict) -> str:
     return "<br>".join(lines)
 
 
+# Topographic base map (contour lines + hillshade) so that height differences are visible.
+TOPO_LAYER = {
+    "below": "traces",
+    "sourcetype": "raster",
+    "sourceattribution": (
+        'Map data © <a href="https://openstreetmap.org/copyright">OpenStreetMap</a> '
+        'contributors, SRTM | Style © <a href="https://opentopomap.org">OpenTopoMap'
+        "</a> (CC-BY-SA)"
+    ),
+    "source": ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"],
+}
+MAP_ZOOM_BOOST = 0.4  # zoom in slightly beyond the plain "fit everything" view
+
+
 def _geometry_points(geometry: dict) -> list[tuple[float, float]]:
     """(longitude, latitude) of every vertex of a Polygon/MultiPolygon."""
     polygons = (
@@ -244,7 +258,7 @@ def _fit_view(longitudes: Sequence[float], latitudes: Sequence[float]) -> tuple[
     center = {"lat": (south + north) / 2, "lon": (west + east) / 2}
     span = max(east - west, (north - south) * 2, 1e-6)  # longitude degrees are about half as long
     zoom = float(np.clip(np.log2(360 / (span * 1.3)) - 1, 3, 9)) if span > 0.05 else 6.0
-    return center, zoom
+    return center, zoom + MAP_ZOOM_BOOST
 
 
 def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ()) -> go.Figure:
@@ -310,7 +324,7 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
         )
     center, zoom = _fit_view(longitudes, latitudes)
     figure.update_layout(
-        map={"style": "open-street-map", "center": center, "zoom": zoom},
+        map={"style": "white-bg", "center": center, "zoom": zoom, "layers": [TOPO_LAYER]},
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         height=380,
         showlegend=True,
