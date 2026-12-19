@@ -35,3 +35,13 @@ def test_live_kaalasjarvi_catchment_geometry():
     assert len(json.dumps(catchment.geometry)) < 300_000
     longitudes = [x for poly in catchment.geometry["coordinates"] for x, _ in poly[0]]
     assert 17 < min(longitudes) and max(longitudes) < 21
+
+
+def test_live_glo30_tile_covers_the_kalix_area():
+    import numpy as np
+
+    from kalix.providers.copernicus import fetch_dem_window
+
+    window = fetch_dem_window((19.0, 67.5, 19.2, 67.6))
+    assert window.elevation.shape[0] > 100
+    assert 300 < np.nanmin(window.elevation) < np.nanmax(window.elevation) < 2200

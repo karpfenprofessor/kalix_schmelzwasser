@@ -45,8 +45,9 @@ DuckDB allows only one writing process: while the app is running, the CLI report
 - **Data & Sync** – stations (coordinates, elevation, measuring height, operator, station
   network, active status, observation period, catchment) as a table and map (OpenTopoMap with contours and hillshade;
   requires internet; color per category: weather, discharge, mixed; the upstream catchment of
-  discharge stations is shaded), series with coverage
-  and gaps, yearly completeness, fetch history, sync button.
+  discharge stations is shaded), followed by the elevation distribution of that catchment
+  (area per 50 m band, hypsometric curve, station heights, min/mean/median/max), series
+  with coverage and gaps, yearly completeness, fetch history, sync button.
 
 ## Architecture
 
@@ -120,7 +121,18 @@ SVAR version. It is fetched once, again with "Reload checked archive" or when th
 catchment size no longer matches, and is for display only – the snow model does not use it.
 Failures or a missing match only add a note to the sync log.
 
-The schema version is 6. Existing databases are upgraded automatically when opened.
+**Catchment elevation** (display only): after the outline is stored, sync reads the
+Copernicus GLO-30 DEM (30 m, COG tiles on AWS Open Data, `copernicus-dem-30m.s3.amazonaws.com`)
+inside the catchment's bounding box, archives that window as a GeoTIFF under
+`data/raw/copernicus/` and masks it with the *stored (simplified)* outline, so band areas
+carry a small edge error. Cells are weighted by `cos(latitude)`; void cells are excluded
+and counted, never filled. `station_catchment_elevation` keeps 50 m band edges and area
+fractions plus min/mean/median/max. It is computed once per outline (`catchment_sha256`) and
+again with "Reload checked archive"; failures only add a note. Needs internet and
+`rasterio`. Data © DLR e.V. and © Airbus Defence and Space GmbH, provided under the
+Copernicus licence.
+
+The schema version is 7. Existing databases are upgraded automatically when opened.
 
 ### Adding a new provider
 

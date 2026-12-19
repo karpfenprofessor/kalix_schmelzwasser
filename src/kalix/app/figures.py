@@ -17,6 +17,7 @@ PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
 DISCHARGE_COLOR = "#2e9e6a"
 CATCHMENT_FILL = "rgba(46, 158, 106, 0.28)"
+CATCHMENT_BAR = "rgba(46, 158, 106, 0.45)"
 
 
 @dataclass(frozen=True)
@@ -329,6 +330,71 @@ def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ())
         height=380,
         showlegend=True,
         legend={"orientation": "h", "y": 1.02, "x": 0},
+    )
+    return figure
+
+
+def catchment_elevation_figure(elevation: dict | None, stations: Sequence[dict] = ()) -> go.Figure:
+    """Area per elevation band (bars) and the hypsometric curve (share of the area above).
+
+    ``elevation`` is a record from ``TimeSeriesStore.catchment_elevations``; ``stations``
+    (records with ``name`` and ``elevation_m``) are marked as horizontal lines.
+    """
+    if not elevation:
+        return empty_figure("No elevation data – please sync.")
+    edges = np.asarray(elevation["band_edges_m"], dtype=float)
+    fractions = np.asarray(elevation["area_fractions"], dtype=float)
+    middles = (edges[:-1] + edges[1:]) / 2
+    above = 100 * (1 - np.concatenate([[0.0], np.cumsum(fractions)]))
+    figure = go.Figure()
+    figure.add_trace(
+        go.Bar(
+            x=100 * fractions,
+            y=middles,
+            orientation="h",
+            width=float(edges[1] - edges[0]),
+            name="Area per band",
+            marker={"color": CATCHMENT_BAR},
+            customdata=np.stack([edges[:-1], edges[1:]], axis=-1),
+            hovertemplate="%{customdata[0]:.0f}–%{customdata[1]:.0f} m<br>%{x:.1f} % of area"
+            "<extra></extra>",
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=above,
+            y=edges,
+            xaxis="x2",
+            mode="lines",
+            name="Area above",
+            line={"color": DISCHARGE_COLOR, "width": 2},
+            hovertemplate="%{y:.0f} m<br>%{x:.1f} % of area above<extra></extra>",
+        )
+    )
+    for index, station in enumerate(
+        record for record in stations if record.get("elevation_m") is not None
+    ):
+        figure.add_hline(
+            y=station["elevation_m"],
+            line={"color": PALETTE[(index + 1) % len(PALETTE)], "dash": "dash", "width": 1.5},
+            annotation_text=f"{station['name']} {station['elevation_m']:.0f} m",
+            annotation_position="top right",
+        )
+    figure.update_layout(
+        template="plotly_white",
+        height=380,
+        margin={"l": 60, "r": 20, "t": 40, "b": 40},
+        bargap=0.05,
+        xaxis={"title": "Area per 50 m band (%)", "rangemode": "tozero"},
+        xaxis2={
+            "title": "Area above (%)",
+            "overlaying": "x",
+            "side": "top",
+            "range": [0, 100],
+            "showgrid": False,
+        },
+        yaxis={"title": "Elevation (m a.s.l.)"},
+        legend={"orientation": "h", "y": -0.18, "x": 0},
     )
     return figure
 

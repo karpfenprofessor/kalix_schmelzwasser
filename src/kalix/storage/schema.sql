@@ -1,5 +1,5 @@
--- Schema version 6. Applied by kalix.storage.store.TimeSeriesStore.
--- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window, version 6 the station catchments.
+-- Schema version 7. Applied by kalix.storage.store.TimeSeriesStore.
+-- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window, version 6 the station catchments, version 7 their elevation distribution.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 
@@ -170,6 +170,27 @@ CREATE TABLE IF NOT EXISTS station_catchments (
     geometry JSON NOT NULL,
     source VARCHAR NOT NULL,
     sha256 VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (provider, station_id)
+);
+
+-- Version 7: elevation distribution of a stored catchment (display only; computed from the
+-- archived DEM window, band edges/fractions as JSON arrays).
+CREATE TABLE IF NOT EXISTS station_catchment_elevation (
+    provider VARCHAR NOT NULL,
+    station_id VARCHAR NOT NULL,
+    band_edges_m JSON NOT NULL,
+    area_fractions JSON NOT NULL,
+    min_m DOUBLE NOT NULL,
+    mean_m DOUBLE NOT NULL,
+    median_m DOUBLE NOT NULL,
+    max_m DOUBLE NOT NULL,
+    area_km2 DOUBLE NOT NULL,
+    cell_count INTEGER NOT NULL,
+    void_cells INTEGER NOT NULL,
+    source VARCHAR NOT NULL,
+    sha256 VARCHAR NOT NULL,
+    catchment_sha256 VARCHAR NOT NULL,
     fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (provider, station_id)
 );
