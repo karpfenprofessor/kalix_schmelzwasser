@@ -104,7 +104,8 @@ def station_rows(records: list[dict]) -> list[dict]:
 
 def refresh_stations(context: AppContext):
     records = station_records(context)
-    return html_table(station_rows(records)), station_map_figure(records)
+    catchments = list(context.store.catchments().values())
+    return html_table(station_rows(records)), station_map_figure(records, catchments)
 
 
 def series_rows(context: AppContext) -> list[dict]:

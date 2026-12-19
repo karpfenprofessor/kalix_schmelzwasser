@@ -44,7 +44,8 @@ DuckDB allows only one writing process: while the app is running, the CLI report
   curve, scenario range, per-zone SWE and discharge; download as CSV and JSON (metadata).
 - **Data & Sync** – stations (coordinates, elevation, measuring height, operator, station
   network, active status, observation period, catchment) as a table and map (OpenStreetMap,
-  requires internet; color per category: weather, discharge, mixed), series with coverage
+  requires internet; color per category: weather, discharge, mixed; the upstream catchment of
+  discharge stations is shaded), series with coverage
   and gaps, yearly completeness, fetch history, sync button.
 
 ## Architecture
@@ -106,7 +107,20 @@ If the description fails, the data is still stored completely; the sync log then
 "note". Null fields in the response do not overwrite stored values. The description is
 per station; metobs stations with two parameters are queried twice, the last fetch wins.
 
-The schema version is 2. Existing databases are upgraded automatically when opened.
+**Catchment outline** (hydroobs stations with a catchment number and size): the first sync
+downloads the real upstream area from SMHI's SVAR 2022 sub-catchments (WFS
+`opendata-view.smhi.se`, one layer per water district). The station is linked by main
+catchment number (`HARO` = the station's catchment number) and upstream area (within 5 % of
+the station's catchment size); a point-in-polygon lookup is not used because gauges sit on
+polygon borders. The catchment is the matching outlet polygon plus every sub-catchment that
+drains into it (`MAINDOWN` links). The full response is archived under `data/raw/smhi/`; the
+database (`station_catchments`) keeps a simplified outline (about 50 m tolerance, outer
+rings only, about 100 KB for Kaalasjärvi) as GeoJSON together with area, polygon count and
+SVAR version. It is fetched once, again with "Reload checked archive" or when the station's
+catchment size no longer matches, and is for display only – the snow model does not use it.
+Failures or a missing match only add a note to the sync log.
+
+The schema version is 6. Existing databases are upgraded automatically when opened.
 
 ### Adding a new provider
 

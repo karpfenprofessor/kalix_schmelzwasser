@@ -16,6 +16,7 @@ UNIT_QUANTITIES = {"°C": "Temperature", "mm": "Precipitation", "m³/s": "Discha
 PALETTE = ["#2a6fdb", "#e07b39", "#2e9e6a", "#b4489c", "#7d6b3a", "#d64545", "#3fa7b5"]
 SCENARIO_COLOR = "rgba(42, 111, 219, 0.18)"
 DISCHARGE_COLOR = "#2e9e6a"
+CATCHMENT_FILL = "rgba(46, 158, 106, 0.28)"
 
 
 @dataclass(frozen=True)
@@ -228,8 +229,30 @@ def _station_hover(record: dict) -> str:
     return "<br>".join(lines)
 
 
-def station_map_figure(records: Sequence[dict]) -> go.Figure:
-    """Map of stations with coordinates, one colored legend group per station category."""
+def _geometry_points(geometry: dict) -> list[tuple[float, float]]:
+    """(longitude, latitude) of every vertex of a Polygon/MultiPolygon."""
+    polygons = (
+        [geometry["coordinates"]] if geometry["type"] == "Polygon" else geometry["coordinates"]
+    )
+    return [(x, y) for polygon in polygons for ring in polygon for x, y, *_ in ring]
+
+
+def _fit_view(longitudes: Sequence[float], latitudes: Sequence[float]) -> tuple[dict, float]:
+    """Map center and a zoom level that shows the whole bounding box (single point: zoom 6)."""
+    west, east = min(longitudes), max(longitudes)
+    south, north = min(latitudes), max(latitudes)
+    center = {"lat": (south + north) / 2, "lon": (west + east) / 2}
+    span = max(east - west, (north - south) * 2, 1e-6)  # longitude degrees are about half as long
+    zoom = float(np.clip(np.log2(360 / (span * 1.3)) - 1, 3, 9)) if span > 0.05 else 6.0
+    return center, zoom
+
+
+def station_map_figure(records: Sequence[dict], catchments: Sequence[dict] = ()) -> go.Figure:
+    """Map of stations with coordinates, one colored legend group per station category.
+
+    ``catchments`` (records from ``TimeSeriesStore.catchments``) are drawn as shaded areas
+    under the markers.
+    """
     located = [
         record
         for record in records
@@ -240,6 +263,34 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
     latitudes = [record["latitude"] for record in located]
     longitudes = [record["longitude"] for record in located]
     figure = go.Figure()
+    for catchment in catchments:
+        points = _geometry_points(catchment["geometry"])
+        longitudes += [x for x, _ in points]
+        latitudes += [y for _, y in points]
+        label = f"Catchment {catchment.get('name') or catchment['station_id']}"
+        area = catchment.get("upstream_area_km2")
+        figure.add_trace(
+            go.Choroplethmap(
+                name=f"{label} ({area:,.0f} km²)" if area else label,
+                geojson={
+                    "type": "FeatureCollection",
+                    "features": [
+                        {"type": "Feature", "id": "area", "geometry": catchment["geometry"]}
+                    ],
+                },
+                locations=["area"],
+                z=[1],
+                colorscale=[[0, CATCHMENT_FILL], [1, CATCHMENT_FILL]],
+                showscale=False,
+                showlegend=True,
+                marker={"line": {"width": 0}},
+                hovertext=[
+                    f"<b>{label}</b><br>{area:,.0f} km² upstream<br>"
+                    f"{catchment.get('polygon_count')} sub-catchments<br>{catchment.get('source')}"
+                ],
+                hoverinfo="text",
+            )
+        )
     for category, (label, color) in STATION_CATEGORIES.items():
         group = [record for record in located if record.get("category") == category]
         if not group:
@@ -257,15 +308,9 @@ def station_map_figure(records: Sequence[dict]) -> go.Figure:
                 marker={"size": 14, "color": color},
             )
         )
+    center, zoom = _fit_view(longitudes, latitudes)
     figure.update_layout(
-        map={
-            "style": "open-street-map",
-            "center": {
-                "lat": sum(latitudes) / len(latitudes),
-                "lon": sum(longitudes) / len(longitudes),
-            },
-            "zoom": 6,
-        },
+        map={"style": "open-street-map", "center": center, "zoom": zoom},
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         height=380,
         showlegend=True,

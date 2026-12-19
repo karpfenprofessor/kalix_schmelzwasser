@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from kalix.core.models import SeriesMeta, SeriesSpec, Station, parameter_info
+from kalix.core.models import Catchment, SeriesMeta, SeriesSpec, Station, parameter_info
 from kalix.providers.base import (
+    CatchmentResult,
     FetchMode,
     ParsedBatch,
     ProviderError,
@@ -20,6 +22,14 @@ from kalix.providers.smhi.catalog import (
     smhi_parameter,
     station_description_url,
     station_list_url,
+)
+from kalix.providers.smhi.catchment import (
+    SUM_TOLERANCE,
+    find_outlet,
+    geometry_request,
+    main_catchment_rows,
+    simplified_multipolygon,
+    upstream_ids,
 )
 from kalix.providers.smhi.client import SmhiClient
 from kalix.providers.smhi.parser import (
@@ -91,6 +101,45 @@ class SmhiProvider:
         except ValueError as error:
             raise ProviderError(f"Invalid JSON from {url}") from error
         return station_details_from_api(payload, self.name, parameter.api)
+
+    def fetch_catchment(
+        self, station_id: str, catchment_number: int, area_km2: float
+    ) -> CatchmentResult | None:
+        """Upstream catchment outline of a hydroobs station from SMHI's SVAR sub-catchments.
+
+        Returns None when no sub-catchment matches the station's catchment number and
+        size. Raises ProviderError when a request or response fails.
+        """
+        outlet = find_outlet(self.client, catchment_number, area_km2)
+        if outlet is None:
+            return None
+        ids, summed = upstream_ids(main_catchment_rows(self.client, outlet), outlet.aro_id)
+        notes = []
+        if abs(summed - outlet.upstream_area_m2) > SUM_TOLERANCE * outlet.upstream_area_m2:
+            notes.append(
+                f"Polygon areas sum to {summed / 1e6:.1f} km², SMHI states "
+                f"{outlet.upstream_area_m2 / 1e6:.1f} km²."
+            )
+        response = geometry_request(self.client, outlet, ids)
+        try:
+            features = response.json()["features"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise ProviderError("Unexpected WFS geometry response.") from error
+        raw = response.content
+        catchment = Catchment(
+            provider=self.name,
+            station_id=station_id,
+            aro_id=outlet.aro_id,
+            name=outlet.name,
+            area_km2=outlet.area_m2 / 1e6,
+            upstream_area_km2=outlet.upstream_area_m2 / 1e6,
+            polygon_count=len(features),
+            geometry=simplified_multipolygon(features),
+            source=f"SMHI SVAR {outlet.svar_version}, {outlet.district}".replace("  ", " "),
+            sha256=hashlib.sha256(raw).hexdigest(),
+            fetched_at=self._clock(),
+        )
+        return CatchmentResult(catchment, raw, notes)
 
     def fetch(self, spec: SeriesSpec, mode: FetchMode) -> list[RawPayload]:
         parameter = smhi_parameter(spec.parameter)

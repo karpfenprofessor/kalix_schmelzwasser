@@ -134,6 +134,27 @@ class Station:
     region: int | None = None
 
 
+@dataclass(frozen=True)
+class Catchment:
+    """Upstream catchment of a river station (display geometry, not used in calculations).
+
+    ``geometry`` is a GeoJSON MultiPolygon (longitude/latitude, simplified); ``area_km2`` and
+    ``upstream_area_km2`` come from the provider's catchment data.
+    """
+
+    provider: str
+    station_id: str
+    aro_id: str
+    name: str
+    area_km2: float | None
+    upstream_area_km2: float
+    polygon_count: int
+    geometry: dict
+    source: str
+    sha256: str
+    fetched_at: datetime
+
+
 # Columns every provider's parsed observations must have (in this order).
 OBSERVATION_COLUMNS = (
     "label_date",  # source's daily label (date, no time zone)

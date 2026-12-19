@@ -14,7 +14,7 @@ from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
-from kalix.core.models import SeriesMeta, SeriesSpec, Station
+from kalix.core.models import Catchment, SeriesMeta, SeriesSpec, Station
 
 
 class FetchMode(StrEnum):
@@ -55,11 +55,22 @@ class ParsedBatch:
     notes: list[str] = field(default_factory=list)
 
 
+@dataclass
+class CatchmentResult:
+    """A station's catchment geometry plus the raw geometry response for archiving."""
+
+    catchment: Catchment
+    raw: bytes
+    notes: list[str] = field(default_factory=list)
+
+
 @runtime_checkable
 class DataProvider(Protocol):
     """Required methods below. Providers may also offer ``fetch_station(spec) -> Station``
     (station description: owner, network, catchment); sync calls it when present and
-    treats a failure as a note, not as a failed series.
+    treats a failure as a note, not as a failed series. They may also offer
+    ``fetch_catchment(station_id, catchment_number, area_km2) -> CatchmentResult | None``
+    (upstream catchment outline, display only); ``None`` means no matching catchment.
     """
 
     name: str

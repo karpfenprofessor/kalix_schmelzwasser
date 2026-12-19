@@ -12,6 +12,8 @@ from kalix.core.models import SeriesSpec
 from kalix.providers.base import DataProvider, FetchMode, ProviderError, RawPayload
 from kalix.storage import IngestInfo, RawArchive, TimeSeriesStore, sha256_bytes
 
+CATCHMENT_REFETCH = 0.05  # refetch when the stored outline no longer matches the station size
+
 
 @dataclass
 class PayloadReport:
@@ -115,6 +117,7 @@ class SyncService:
         for payload in payloads:
             report.payloads.append(self._ingest(spec, provider, payload))
         self._refresh_station(spec, provider, report)
+        self._refresh_catchment(spec, provider, report, force=force_full)
         if mode is FetchMode.FULL and report.ok:
             self.store.mark_full_sync(spec.series_id, self.clock())
         return report
@@ -132,6 +135,44 @@ class SyncService:
             report.notes.append(f"Station data not updated: {error}")
             return
         self.store.update_station_details(station)
+
+    def _refresh_catchment(
+        self, spec: SeriesSpec, provider: DataProvider, report: SeriesReport, *, force: bool
+    ) -> None:
+        """Download the station's catchment outline once; a failure only adds a note.
+
+        Needs the catchment number and size from the station description. The geometry is
+        static, so it is fetched again only on ``force`` (archive reload) or when the
+        station's catchment size changed.
+        """
+        fetch_catchment = getattr(provider, "fetch_catchment", None)
+        if fetch_catchment is None:
+            return
+        station = self.store.station(spec.provider, spec.station_id)
+        number = station.get("catchment_number") if station else None
+        area = station.get("catchment_area_km2") if station else None
+        if number is None or area is None or pd.isna(number) or pd.isna(area):
+            return
+        stored = self.store.catchments().get((spec.provider, spec.station_id))
+        if (
+            stored is not None
+            and not force
+            and abs(stored["upstream_area_km2"] - float(area)) <= CATCHMENT_REFETCH * float(area)
+        ):
+            return
+        try:
+            result = fetch_catchment(spec.station_id, int(number), float(area))
+            if result is None:
+                report.notes.append(
+                    f"No matching SMHI catchment for {area:g} km² (main catchment {int(number)})."
+                )
+                return
+            self.archive.save(provider.name, result.raw, ".json")
+        except (ProviderError, OSError) as error:
+            report.notes.append(f"Catchment geometry not updated: {error}")
+            return
+        self.store.save_catchment(result.catchment)
+        report.notes.extend(result.notes)
 
     def _ingest(
         self, spec: SeriesSpec, provider: DataProvider, payload: RawPayload
