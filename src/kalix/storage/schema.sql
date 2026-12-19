@@ -1,5 +1,5 @@
--- Schema version 4. Applied by kalix.storage.store.TimeSeriesStore.
--- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window.
+-- Schema version 6. Applied by kalix.storage.store.TimeSeriesStore.
+-- Statements are idempotent; version 2 adds the station detail columns, version 3 the preparation tables, version 4 the preparation window, version 6 the station catchments.
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
 
@@ -155,4 +155,21 @@ CREATE TABLE IF NOT EXISTS preparation_window (
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
     prepared_at TIMESTAMP NOT NULL
+);
+
+-- Version 6: upstream catchment outline of river stations (display only; simplified
+-- GeoJSON MultiPolygon in lon/lat, the full response is archived under data/raw).
+CREATE TABLE IF NOT EXISTS station_catchments (
+    provider VARCHAR NOT NULL,
+    station_id VARCHAR NOT NULL,
+    aro_id VARCHAR NOT NULL,
+    name VARCHAR,
+    area_km2 DOUBLE,
+    upstream_area_km2 DOUBLE NOT NULL,
+    polygon_count INTEGER NOT NULL,
+    geometry JSON NOT NULL,
+    source VARCHAR NOT NULL,
+    sha256 VARCHAR NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (provider, station_id)
 );

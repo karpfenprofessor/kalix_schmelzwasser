@@ -31,14 +31,21 @@ class SmhiClient:
         self._backoff = backoff_seconds
         self._sleep = sleep
 
-    def get(self, url: str) -> httpx.Response:
+    def get(self, url: str, params: dict[str, str] | None = None) -> httpx.Response:
         """GET ``url``; 404 raises SeriesNotFoundError, other failures ProviderError."""
+        return self._request("GET", url, params=params)
+
+    def post(self, url: str, data: dict[str, str]) -> httpx.Response:
+        """POST form ``data`` (for filters too long for a URL); errors as for ``get``."""
+        return self._request("POST", url, data=data)
+
+    def _request(self, method: str, url: str, **kwargs) -> httpx.Response:
         last_error: Exception | None = None
         for attempt in range(self._retries + 1):
             if attempt:
                 self._sleep(self._backoff * 2 ** (attempt - 1))
             try:
-                response = self._http.get(url)
+                response = self._http.request(method, url, **kwargs)
             except httpx.TransportError as error:  # timeouts, connection errors
                 last_error = error
                 continue

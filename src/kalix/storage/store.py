@@ -18,9 +18,9 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from kalix.core.models import SeriesMeta, SeriesSpec, Station, validate_observations
+from kalix.core.models import Catchment, SeriesMeta, SeriesSpec, Station, validate_observations
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class StoreLockedError(RuntimeError):
@@ -224,6 +224,43 @@ class TimeSeriesStore:
                     _now(),
                 ],
             )
+
+    def save_catchment(self, catchment: Catchment) -> None:
+        with self._lock:
+            self._con.execute(
+                """
+                INSERT OR REPLACE INTO station_catchments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    catchment.provider,
+                    catchment.station_id,
+                    catchment.aro_id,
+                    catchment.name,
+                    catchment.area_km2,
+                    catchment.upstream_area_km2,
+                    catchment.polygon_count,
+                    json.dumps(catchment.geometry, separators=(",", ":")),
+                    catchment.source,
+                    catchment.sha256,
+                    _naive_utc(catchment.fetched_at),
+                ],
+            )
+
+    def catchments(self) -> dict[tuple[str, str], dict]:
+        """Stored catchments by (provider, station_id); ``geometry`` is parsed GeoJSON."""
+        frame = self._query("SELECT * FROM station_catchments ORDER BY provider, station_id")
+        records = {}
+        for row in frame.to_dict("records"):
+            row["geometry"] = json.loads(row["geometry"])
+            records[(row["provider"], row["station_id"])] = row
+        return records
+
+    def station(self, provider: str, station_id: str) -> dict | None:
+        frame = self._query(
+            "SELECT * EXCLUDE (raw_metadata) FROM stations WHERE provider = ? AND station_id = ?",
+            [provider, station_id],
+        )
+        return frame.to_dict("records")[0] if len(frame) else None
 
     # -- writes --------------------------------------------------------------------
     def apply_batch(
