@@ -16,6 +16,7 @@ dependencies = [
     "pandas>=2.2,<4",
     "plotly>=5.24,<7",
     "pyarrow>=19",
+    "rasterio>=1.5.2",
 ]
 
 [project.scripts]
@@ -36,7 +37,7 @@ kalix = ["storage/*.sql"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra -m 'not network' -p no:dash"
-markers = ["network: requires live access to SMHI Open Data"]
+markers = ["network: requires live access to SMHI Open Data or the Copernicus DEM"]
 
 [tool.ruff]
 target-version = "py312"

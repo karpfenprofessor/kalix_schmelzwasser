@@ -155,6 +155,31 @@ class Catchment:
     fetched_at: datetime
 
 
+@dataclass(frozen=True)
+class CatchmentElevation:
+    """Area-weighted elevation distribution of a stored catchment (display only).
+
+    ``band_edges_m`` has one more entry than ``area_fractions``; the fractions sum to 1.
+    ``catchment_sha256`` ties the result to the catchment outline it was computed from.
+    """
+
+    provider: str
+    station_id: str
+    band_edges_m: tuple[float, ...]
+    area_fractions: tuple[float, ...]
+    min_m: float
+    mean_m: float
+    median_m: float
+    max_m: float
+    area_km2: float
+    cell_count: int
+    void_cells: int
+    source: str
+    sha256: str
+    catchment_sha256: str
+    fetched_at: datetime
+
+
 # Columns every provider's parsed observations must have (in this order).
 OBSERVATION_COLUMNS = (
     "label_date",  # source's daily label (date, no time zone)

@@ -5,7 +5,8 @@ from __future__ import annotations
 import pandas as pd
 from dash import Dash, Input, Output, State, dcc, html
 
-from kalix.app.figures import coverage_figure, station_map_figure
+from kalix.analysis.hypsometry import fraction_above
+from kalix.app.figures import catchment_elevation_figure, coverage_figure, station_map_figure
 from kalix.context import AppContext
 from kalix.services import coverage_tables, sync_and_prepare
 
@@ -108,6 +109,61 @@ def refresh_stations(context: AppContext):
     return html_table(station_rows(records)), station_map_figure(records, catchments)
 
 
+def _station_elevations(records: list[dict]) -> list[dict]:
+    return [
+        record
+        for record in records
+        if record["category"] != "river" and record.get("elevation_m") is not None
+    ]
+
+
+def elevation_summary_rows(elevation: dict, stations: list[dict]) -> list[tuple[str, str]]:
+    """Key/value rows describing a stored catchment elevation distribution."""
+    rows = [
+        ("Lowest point", f"{elevation['min_m']:.0f} m a.s.l."),
+        ("Mean elevation", f"{elevation['mean_m']:.0f} m a.s.l."),
+        ("Median elevation", f"{elevation['median_m']:.0f} m a.s.l."),
+        ("Highest point", f"{elevation['max_m']:.0f} m a.s.l."),
+        ("Area (from DEM cells)", f"{elevation['area_km2']:,.0f} km²"),
+    ]
+    for station in stations:
+        share = fraction_above(
+            elevation["band_edges_m"], elevation["area_fractions"], station["elevation_m"]
+        )
+        rows.append(
+            (
+                f"Above {station['name']} ({station['elevation_m']:.0f} m)",
+                f"{100 * share:.0f} % of the area",
+            )
+        )
+    if elevation["void_cells"]:
+        rows.append(("Void DEM cells (excluded)", str(elevation["void_cells"])))
+    rows.append(("Source", str(elevation["source"])))
+    return rows
+
+
+def refresh_elevation(context: AppContext):
+    """Elevation figure and summary of the first stored catchment (one per river station)."""
+    elevations = list(context.store.catchment_elevations().values())
+    stations = _station_elevations(station_records(context))
+    if not elevations:
+        return catchment_elevation_figure(None), html.Div(
+            "No elevation data – please sync.", className="hint"
+        )
+    elevation = elevations[0]
+    summary = html.Table(
+        html.Tbody(
+            [
+                html.Tr([html.Th(key), html.Td(value, style={"white-space": "normal"})])
+                for key, value in elevation_summary_rows(elevation, stations)
+            ]
+        )
+    )
+    return catchment_elevation_figure(elevation, stations), html.Div(
+        summary, className="table-wrap"
+    )
+
+
 def series_rows(context: AppContext) -> list[dict]:
     table = context.store.series_table()
     summary, _ = coverage_tables(context)
@@ -187,6 +243,9 @@ def layout(_context: AppContext) -> html.Div:
             html.H3("Stations"),
             html.Div(id="data-stations"),
             dcc.Graph(id="data-stations-map"),
+            html.H3("Catchment elevation"),
+            dcc.Graph(id="data-catchment-elevation"),
+            html.Div(id="data-catchment-summary"),
             html.H3("Time series"),
             html.Div(id="data-series"),
             html.H3("Yearly completeness"),
@@ -233,6 +292,14 @@ def register(app: Dash, context: AppContext) -> None:
     )
     def _stations(_counter):
         return refresh_stations(context)
+
+    @app.callback(
+        Output("data-catchment-elevation", "figure"),
+        Output("data-catchment-summary", "children"),
+        Input("data-refresh", "data"),
+    )
+    def _elevation(_counter):
+        return refresh_elevation(context)
 
     @app.callback(
         Output("data-series", "children"),

@@ -18,9 +18,16 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from kalix.core.models import Catchment, SeriesMeta, SeriesSpec, Station, validate_observations
+from kalix.core.models import (
+    Catchment,
+    CatchmentElevation,
+    SeriesMeta,
+    SeriesSpec,
+    Station,
+    validate_observations,
+)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class StoreLockedError(RuntimeError):
@@ -252,6 +259,44 @@ class TimeSeriesStore:
         records = {}
         for row in frame.to_dict("records"):
             row["geometry"] = json.loads(row["geometry"])
+            records[(row["provider"], row["station_id"])] = row
+        return records
+
+    def save_catchment_elevation(self, elevation: CatchmentElevation) -> None:
+        with self._lock:
+            self._con.execute(
+                """
+                INSERT OR REPLACE INTO station_catchment_elevation
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    elevation.provider,
+                    elevation.station_id,
+                    json.dumps(list(elevation.band_edges_m)),
+                    json.dumps(list(elevation.area_fractions)),
+                    elevation.min_m,
+                    elevation.mean_m,
+                    elevation.median_m,
+                    elevation.max_m,
+                    elevation.area_km2,
+                    elevation.cell_count,
+                    elevation.void_cells,
+                    elevation.source,
+                    elevation.sha256,
+                    elevation.catchment_sha256,
+                    _naive_utc(elevation.fetched_at),
+                ],
+            )
+
+    def catchment_elevations(self) -> dict[tuple[str, str], dict]:
+        """Stored elevation distributions by (provider, station_id); arrays are parsed lists."""
+        frame = self._query(
+            "SELECT * FROM station_catchment_elevation ORDER BY provider, station_id"
+        )
+        records = {}
+        for row in frame.to_dict("records"):
+            row["band_edges_m"] = json.loads(row["band_edges_m"])
+            row["area_fractions"] = json.loads(row["area_fractions"])
             records[(row["provider"], row["station_id"])] = row
         return records
 
